@@ -1,0 +1,6 @@
+github.com/ajent-social/amos v0.0.0-20261217030941-55ae1ef1e21b h1:TfhACetzJ+lTXeuoo3PaduYJOELBGW6rO9PBLUT8I14=
+github.com/ajent-social/amos v0.0.0-20261217030941-55ae1ef1e21b/go.mod h1:rE60DGSqItkTgCTOLkDB6bUWp2FPv3kNhJ+pYq8adWQ=
+github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=
+github.com/google/uuid v1.6.0/go.mod h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+yHo=
+golang.org/x/sys v0.48.0 h1:bbX/i/6MgT9BVLM9RT1thmxL04yeTAhbEz4SyadbXoo=
+golang.org/x/sys v0.48.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=

@@ -1,0 +1,59 @@
+# Linux base packaging (selected custody base)
+
+AMOS ADR 108 selects a standard POSIX-enforcing Linux base for the native
+account host. The Nanos/TFS unikernel packaging (`packaging/nanos/`) is
+superseded for the issuer host: TFS reports `mode=0777`, `nlink=0`, `mtime=0`
+and enforces no Unix permissions, so the AMOS recovery-key custody boundary
+refuses it (`open key store: recovery key provider unavailable`). A real
+unikernel boot of the public `recovery/filestore.ProbeCustodyBase` diagnostic
+reports `Compatible:false`; on Linux it reports `Compatible:true` and the same
+store opens and admits. See the AMOS qualification record
+(`docs/evidence/recovery-custody-base-20261216.md` in the AMOS repository) and
+the session sitrep.
+
+## Base requirements
+
+- Standard Linux kernel + filesystem that reports and enforces POSIX metadata
+  (ext4/xfs on a normal VM disk qualify; the colima qualification used ext4).
+- **Qualify the base before provisioning custody**: run the operator probe
+  `backend/baseprobe` (public AMOS `filestore.ProbeCustodyBase`) on a scratch
+  directory of the target filesystem. Proceed only on `Compatible:true`.
+- Co-locate the host with the database region. The AMOS production host has a
+  fixed two-second aggregate runtime-binding/readiness budget; the
+  qualification measured ~1 s for three sequential verified-TLS pool opens at
+  ~50 ms RTT, which exhausts the budget from a distant vantage point. Same-
+  region deployment (Linode us-west ↔ managed PG us-west) is the operating
+  configuration.
+
+## Provisioning (operator, reviewed)
+
+1. Build `backend/host` for linux/amd64 from the reviewed commit; install at
+   `/opt/prosody/bin/host` (root-owned, 0755).
+2. Create the `prosody` service user. Create `/var/lib/prosody-custody` owned
+   by `prosody`, mode 0700.
+3. Deliver operator custody into `/var/lib/prosody-custody` (owner `prosody`):
+   `db/` (installation.json with `storeDir` rewritten to
+   `/var/lib/prosody-custody/keys/store`, roles.json, ssl.json), `keys/store`
+   (0700 dirs, 0600 key files), `tls/` (cert.pem/key.pem 0600), `ses.json`,
+   `cursor.key` (0600, persistent), `aws/` (prosody-ses profile only, 0600).
+   Secrets never enter the host binary, image or unit file.
+4. Install `prosody-host.service` and `systemctl enable --now prosody-host`.
+5. Verify: journal shows `serving native account host on :443`; HTTPS readiness
+   responds with the operating certificate; `backend/sesqualify` reaches
+   VERIFIED ACCEPTED against real SES/SNS.
+
+## Linode staging adaptation (operator apply, separate gate)
+
+`infra/linode` currently stages the Nanos app image + TFS custody volume. For
+the Linux base: replace the app image with a standard Linux image carrying the
+host binary + unit (or provision via cloud-init/SSH after first boot), replace
+the TFS custody volume with an ext4 custody disk (or SSH-delivered custody),
+keep the `booted=false` gate, the ≤512 MB custody-disk bound and the secret
+rootPass, and add the instance IPv4/IPv6 to the prosody-db allow-list before
+boot. The existing preview-reviewed cost ceiling (g6-standard-1 us-west,
+≤ $12/mo) is unchanged. No instance is created by this packaging.
+
+## TLS renewal
+
+Let's Encrypt custody in `.private/acme/` (lego). Renew before ~2027-01-12,
+re-copy to `tls/`, restart the service. Renewal remains an operating task.

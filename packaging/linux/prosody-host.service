@@ -1,0 +1,32 @@
+# Prosody native account host on a standard POSIX-enforcing Linux base.
+# Selected by AMOS ADR 108: the recovery-key custody boundary requires a
+# filesystem that reports and enforces owner-only modes, link counts and
+# modification times. The Nanos/TFS unikernel base is not a supported custody
+# base. Install with packaging/linux/README.md; never relax custody modes.
+[Unit]
+Description=Prosody native account host (AMOS company18 issuer)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=prosody
+Group=prosody
+Environment=PROSODY_PRIVATE=/var/lib/prosody-custody
+Environment=PROSODY_LISTEN=:443
+Environment=AWS_CONFIG_FILE=/var/lib/prosody-custody/aws/config
+Environment=AWS_SHARED_CREDENTIALS_FILE=/var/lib/prosody-custody/aws/credentials
+ExecStart=/opt/prosody/bin/host
+Restart=on-failure
+RestartSec=5s
+# The host binds :443 without full root.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/prosody-custody
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
