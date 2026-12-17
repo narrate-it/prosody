@@ -5,10 +5,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/ajent-social/amos/app/paiddispatch"
 	"github.com/ajent-social/amos/app/publicationtx"
+	"github.com/ajent-social/amos/app/queueconsumption"
 	"github.com/ajent-social/amos/app/workresolve"
 	"github.com/ajent-social/amos/jobs"
 	"github.com/ajent-social/amos/jobs/sqlstore"
@@ -207,7 +210,7 @@ func (s *Service) executeScript(ctx context.Context, job jobs.Job, report *Repor
 				return err
 			}
 			return nil
-		case transportErr != nil:
+		case transportErr != nil || strings.TrimSpace(result.Text) == "":
 			// Complete response, unusable output: a KNOWN failure, not UNKNOWN.
 			if err := s.markOutcome(ctx, identity.AttemptID, "rejected", result); err != nil {
 				return err
@@ -259,15 +262,15 @@ func (s *Service) executeScript(ctx context.Context, job jobs.Job, report *Repor
 	case errors.Is(err, errKeyUnavailable), errors.Is(err, errNotDispatched):
 		// No remote effect; the admission is lost with the rollback (disclosed
 		// by the paiddispatch contract). Legacy generic safe retry.
-		_ = s.markOutcome(ctx, identity.AttemptID, string(provider.NotDispatched), result)
+		journalErr := s.markOutcome(ctx, identity.AttemptID, string(provider.NotDispatched), result)
 		if rerr := s.store.Resolve(ctx, job, s.owner, jobs.Resolution{Kind: jobs.ResolutionRetrySafe, RetryAfter: s.retry}); rerr != nil {
 			return rerr
 		}
 		report.Outcome = "not_dispatched"
 		if errors.Is(err, errKeyUnavailable) {
-			return nil
+			return errors.Join(errKeyUnavailable, journalErr)
 		}
-		return transportErr
+		return errors.Join(transportErr, journalErr)
 	case errors.Is(err, errRejected):
 		// Known unusable output: legacy generic terminal settlement, no retry.
 		if rerr := s.store.Resolve(ctx, job, s.owner, jobs.Resolution{Kind: jobs.ResolutionTerminal}); rerr != nil {
@@ -276,13 +279,16 @@ func (s *Service) executeScript(ctx context.Context, job jobs.Job, report *Repor
 		report.Outcome = "rejected"
 		return transportErr
 	case err != nil:
+		report.Receipt = nil
 		return err
 	}
 	if report.Receipt != nil {
-		if err := s.recordReceipt(ctx, identity.AttemptID, *report.Receipt, time.Now().UTC()); err != nil {
-			return err
-		}
+		// The commit succeeded: the publication fact is durable even if the
+		// accounting journal write below fails; report it truthfully.
 		report.Outcome = "published"
+		if err := s.recordReceipt(ctx, identity.AttemptID, *report.Receipt, time.Now().UTC()); err != nil {
+			return fmt.Errorf("published but receipt journaling failed: %w", err)
+		}
 		return nil
 	}
 	// UNKNOWN committed: journal the provisional settlement AFTER known COMMIT.
@@ -328,6 +334,12 @@ func (s *Service) reconcileScript(ctx context.Context, job jobs.Job, report *Rep
 	if prior.RequestSHA256 != digest {
 		return ErrUnavailable
 	}
+	recomputed, err := s.plan.paidDecl.DigestRequestV1(prior.RequestBytes)
+	if err != nil || recomputed != prior.RequestSHA256 {
+		// Internally inconsistent journal row: fail closed, never bind a
+		// different request under the original attempt identity.
+		return ErrUnavailable
+	}
 	report.AttemptID = prior.AttemptID
 	// Crash recovery: a durable artifact journaled before the crash publishes
 	// under the ORIGINAL identity without any new paid call.
@@ -362,11 +374,12 @@ func (s *Service) reconcileScript(ctx context.Context, job jobs.Job, report *Rep
 		if err != nil {
 			return err
 		}
-		if probe.AttestedNoEffect {
+		if probe.AttestedNoEffect && prior.ArtifactSHA256 == "" {
 			noEffect = true
 			_, err = attempt.SettleNoEffectTxV1(ctx, tx, settleAt, s.retry)
 			return err
 		}
+		// A journaled artifact contradicts a no-effect attestation; stay UNKNOWN.
 		_, err = attempt.SettleUnknownTxV1(ctx, tx, settleAt, s.retry)
 		return err
 	})
@@ -406,11 +419,11 @@ func (s *Service) publish(ctx context.Context, job jobs.Job, target publicationt
 	if err != nil {
 		return err
 	}
-	if err := s.recordReceipt(ctx, attemptID, receipt, time.Now().UTC()); err != nil {
-		return err
-	}
 	report.Receipt = &receipt
 	report.Outcome = "published"
+	if err := s.recordReceipt(ctx, attemptID, receipt, time.Now().UTC()); err != nil {
+		return fmt.Errorf("published but receipt journaling failed: %w", err)
+	}
 	return nil
 }
 
@@ -492,7 +505,10 @@ func (s *Service) advancePlan(ctx context.Context, job jobs.Job, report *Report)
 			return err
 		}
 		facts := stage.FactsV1()
-		encoded, err := json.Marshal(facts)
+		encoded, err := json.Marshal(struct {
+			Submitted json.RawMessage               `json:"submitted"`
+			Facts     queueconsumption.CompletionV1 `json:"facts"`
+		}{Submitted: payload.Body, Facts: facts})
 		if err != nil {
 			return err
 		}

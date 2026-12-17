@@ -32,8 +32,8 @@ next-stage journal admission are the OPEN AMOS draft **#563**. This composition:
   same-transaction checkpoint write, then the admission refusal;
 - returns `ErrStageAdvanceBlocked` (wraps `workresolve.ErrNextStageUnsupported`,
   `errors.Is` matches both), rolls back the WHOLE borrowed transaction
-  (continuation AND checkpoint), and reports a safe retry that preserves the
-  original fence/attempt budget;
+  (continuation AND checkpoint), and reports a safe retry that adds nothing
+  beyond the claim's own fence/attempt advance;
 - never fakes stage progress, never substitutes a generic queue settlement for
   the missing native admission, and treats an unexpected admission SUCCESS as
   a fail-closed error requiring review (the composition must be revisited when

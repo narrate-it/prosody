@@ -563,3 +563,45 @@ func TestPublicationFencesAndReadRefusals(t *testing.T) {
 	}
 }
 
+
+// Fail-closed journal integrity: an internally inconsistent journal row refuses
+// reconciliation, and a no-effect attestation contradicting a journaled artifact
+// is ignored (stays UNKNOWN), never requeues for a fresh paid dispatch.
+func TestJournalIntegrityAndContradictedAttestation(t *testing.T) {
+	f := newOpsFixture(t, time.Minute)
+	sub := f.submitScript(t)
+	f.transport.fn = func(context.Context) (provider.RewriteResult, error) { return unknownResult() }
+	if report, err := f.runOne(t); err != nil || report.Outcome != "unknown" {
+		t.Fatalf("initial UNKNOWN failed: %v", err)
+	}
+	// Corrupt the journaled request bytes: the digest cross-check must refuse.
+	if _, err := f.db.Exec(`UPDATE public.app_paid_attempts SET request_bytes=$2 WHERE job_id=$1`, sub.Job.ID, []byte(`{"tampered":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(5 * time.Millisecond)
+	if _, err := f.runOne(t); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("inconsistent journal row admitted: %v", err)
+	}
+	// Restore the bytes and bind a journaled artifact the store cannot verify.
+	if _, err := f.db.Exec(`UPDATE public.app_paid_attempts SET request_bytes=$2, artifact_sha256=$3 WHERE job_id=$1`,
+		sub.Job.ID, sub.RequestBytes, strings.Repeat("ab", 32)); err != nil {
+		t.Fatal(err)
+	}
+	f.probe.attestNoEffect = true
+	// The previous reconcile claim still holds its lease; expire it generically.
+	job, err := f.store.Get(context.Background(), sub.Job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.Resolve(context.Background(), job, "ops-worker", jobs.Resolution{Kind: jobs.ResolutionUnknown}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(5 * time.Millisecond)
+	report, err := f.runOne(t)
+	if err != nil || report.Outcome != "unknown" || report.Action != jobs.ActionReconcile {
+		t.Fatalf("contradicted attestation requeued (report=%+v err=%v)", report, err)
+	}
+	if f.calls != 1 {
+		t.Fatalf("contradicted attestation led to paid calls (calls=%d)", f.calls)
+	}
+}
