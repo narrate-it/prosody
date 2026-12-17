@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -333,6 +334,109 @@ class Tests(unittest.TestCase):
             child.communicate.assert_called_once_with(timeout=20)
             child.stdout.close.assert_called_once()
 
+    def test_service_binding_complete_or_absent(self):
+        """The reviewed full triple is supplied whole; preview supplies none."""
+        self.assertEqual(p.service_dart_defines('preview'), [])
+        self.assertEqual(p.service_dart_defines('full'), [
+            '--dart-define=PROSODY_ORIGIN=https://api.prosody.chat',
+            '--dart-define=PROSODY_ISSUER_ORIGIN=https://api.prosody.chat',
+            '--dart-define=PROSODY_RESOURCE_AUDIENCE=https://api.prosody.chat/',
+        ])
+        for unknown in ('', 'FULL', 'partial', 'live'):
+            with self.subTest(unknown=unknown), self.assertRaises(p.Blocked):
+                p.service_dart_defines(unknown)
+
+    def test_full_binding_matches_deployed_host_registration(self):
+        """Release inputs equal the deployed issuer's composed origin/audience/client."""
+        host = (p.ROOT / 'backend/authhost/host.go').read_text()
+        def constant(name):
+            """Read one exported string constant from the reviewed composition."""
+            match = re.search(r'\b' + name + r'\s*=\s*"([^"]+)"', host)
+            self.assertIsNotNone(match, name)
+            return match[1]
+        binding = dict(p.FULL_SERVICE_BINDING)
+        self.assertEqual(set(binding), {'PROSODY_ORIGIN', 'PROSODY_ISSUER_ORIGIN', 'PROSODY_RESOURCE_AUDIENCE'})
+        self.assertEqual(binding['PROSODY_ORIGIN'], constant('Origin'))
+        self.assertEqual(binding['PROSODY_ISSUER_ORIGIN'], constant('Origin'))
+        self.assertEqual(binding['PROSODY_RESOURCE_AUDIENCE'], constant('Audience'))
+        session = (p.ROOT / 'mobile/lib/data/native_session.dart').read_text()
+        self.assertIn("clientId = '" + constant('ClientID') + "'", session)
+        self.assertIn("redirect = '" + constant('Callback') + "'", session)
+
+    def test_flutter_build_command_service_binding(self):
+        """Only the explicit full selection appends the complete reviewed triple."""
+        base = ['/tmp/flutter', 'build', 'ios', '--release', '--no-codesign',
+                '--build-name', '1.2.3', '--build-number', '45']
+        self.assertEqual(p.flutter_build_command('/tmp/flutter', '1.2.3', '45', 'preview'), base)
+        self.assertEqual(p.flutter_build_command('/tmp/flutter', '1.2.3', '45', 'full'),
+                         base + p.service_dart_defines('full'))
+        with self.assertRaises(p.Blocked):
+            p.flutter_build_command('/tmp/flutter', '1.2.3', '45', 'other')
+
+    def test_unknown_service_stops_before_credentials_or_effects(self):
+        """An unrecognized binding fails before credentials, native calls or the lease."""
+        with patch.dict(os.environ, {}, clear=True), patch.object(p, 'load_asc') as load, \
+             patch.object(p, 'require_unlocked_keychain') as native, \
+             patch.object(p.subprocess, 'run') as effects, \
+             self.assertRaisesRegex(p.Blocked, 'Unknown service binding'):
+            p.release(True, service='bogus')
+        load.assert_not_called()
+        native.assert_not_called()
+        effects.assert_not_called()
+
+    def test_probe_only_refuses_service_binding(self):
+        """A disposable signing probe never carries a service selection."""
+        with patch.object(p, 'require_unlocked_keychain') as native, \
+             self.assertRaisesRegex(p.Blocked, 'Signing probe carries no service binding'):
+            p.release(False, signing_probe_only=True, service='full')
+        native.assert_not_called()
+
+    def test_release_build_argv_carries_full_binding(self):
+        """The actual flutter-release phase receives the complete reviewed triple."""
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            (home / 'Library/Caches').mkdir(parents=True)
+            asc = Mock()
+            asc.credentials.return_value = ('ABCDEFGHIJ', 'issuer', b'SYNTHETIC')
+            asc.APP_REQUEST_PATH = '/v1/apps'
+            values = [{'data': [{'id': '123', 'attributes': {'bundleId': p.BUNDLE}}]},
+                      {'data': [], 'included': []}, {'data': []}]
+            sha, token = 'a' * 40, 'b' * 40
+            sdk = home / 'sdk.log'
+            sdk.write_text('26.0\n')
+            seen = []
+            fake = Mock()
+            fake.cleanup_unconfirmed = False
+            fake.folder = home
+            def call(phase, argv, *args, **kwargs):
+                """Record argv and stop deterministically at the release build."""
+                seen.append((phase, argv))
+                if phase == 'flutter-release':
+                    raise p.Blocked('synthetic stop after build argv')
+                return sdk
+            fake.call.side_effect = call
+            claim = subprocess.CompletedProcess([], 0, 'WON: R-build-lease ' + token + '\n', '')
+            release = subprocess.CompletedProcess([], 0, 'RELEASED: R-build-lease\n', '')
+            with patch.dict(os.environ, {'GITHUB_REPOSITORY': 'narrate-it/prosody',
+                 'GITHUB_REF': 'refs/heads/main', 'GITHUB_SHA': sha, 'RUNNER_OS': 'macOS',
+                 'ASC_TEAM_ID': 'KLMNOPQRST'}, clear=True), \
+                 patch.object(p.subprocess, 'check_output', side_effect=[sha + '\n', '']), \
+                 patch.object(p, 'require_unlocked_keychain'), \
+                 patch.object(p, 'load_asc', return_value=asc), patch.object(p, 'api', side_effect=values), \
+                 patch.object(p, 'signing_profile', return_value=('C' * 40, 'profile')), \
+                 patch.object(p, 'capacity', return_value={}), patch.object(p.Path, 'home', return_value=home), \
+                 patch.object(p, 'Tools', return_value=fake), \
+                 patch.object(p.subprocess, 'run', side_effect=[claim, release]) as calls, \
+                 self.assertRaisesRegex(p.Blocked, 'synthetic stop after build argv'):
+                p.release(False, service='full')
+            phase, argv = seen[-1]
+            self.assertEqual(phase, 'flutter-release')
+            self.assertEqual(argv[-3:], p.service_dart_defines('full'))
+            receipt = json.loads(next((home / 'Library/Caches').glob('prosody-testflight-*/receipt.json')).read_text())
+            self.assertEqual(receipt['service'], 'full')
+            self.assertEqual(receipt['dartDefines'], p.service_dart_defines('full'))
+            self.assertEqual(calls.call_args.args[0][-3:], ['release', 'R-build-lease', token])
+
     def test_archive_profile_is_not_a_global_override(self):
         """Actual archive argv must not force app profiles onto dependency targets."""
         command = p.archive_command('KLMNOPQRST', 'C' * 40, 'SYNTHETIC_PROFILE', Path('/tmp/keychain'), Path('/tmp/archive'))
@@ -484,6 +588,10 @@ class Tests(unittest.TestCase):
         """Validate actual parsed workflow security and explicit upload selection."""
         self.assertEqual(set(value['on']), {'workflow_dispatch'})
         self.assertFalse(value['on']['workflow_dispatch']['inputs']['upload']['default'])
+        service = value['on']['workflow_dispatch']['inputs']['service']
+        self.assertEqual(service['default'], 'preview')
+        self.assertEqual(service['type'], 'choice')
+        self.assertEqual(service['options'], ['preview', 'full'])
         self.assertEqual(value['permissions'], {'contents': 'read'})
         self.assertFalse(value['concurrency']['cancel-in-progress'])
         self.assertEqual(set(value['jobs']), {'preview'})
@@ -499,15 +607,19 @@ class Tests(unittest.TestCase):
         env = j['steps'][1]['env']
         for name in ['ASC_API_KEY', 'ASC_KEY_ID', 'ASC_ISSUER_ID', 'ASC_TEAM_ID', 'PROSODY_KEYCHAIN_PASSWORD']:
             self.assertEqual(env[name], '${{ secrets.' + name + ' }}')
-        self.assertIn('"$PREVIEW_UPLOAD" = "true"', j['steps'][1]['run'])
-        self.assertIn('/usr/bin/python3 -I scripts/testflight-preview.py --upload', j['steps'][1]['run'])
+        self.assertEqual(env['PREVIEW_SERVICE'], '${{ inputs.service }}')
+        run = j['steps'][1]['run']
+        self.assertIn('"$PREVIEW_UPLOAD" = "true"', run)
+        self.assertIn('/usr/bin/python3 -I scripts/testflight-preview.py --upload', run)
+        self.assertIn('if [ "$PREVIEW_SERVICE" != "preview" ] && [ "$PREVIEW_SERVICE" != "full" ]; then', run)
+        self.assertEqual(run.count('--service "$PREVIEW_SERVICE"'), 5)
 
     def test_workflow_and_mutation_controls(self):
         """Reject moved trust/secret/runner controls in parsed JSON-form YAML."""
         import copy
         value = json.loads((p.ROOT / '.github/workflows/testflight-preview.yml').read_text())
         self.assert_workflow(value)
-        for mutation in ['environment', 'runner', 'main', 'secrets', 'upload-default', 'shallow-history']:
+        for mutation in ['environment', 'runner', 'main', 'secrets', 'upload-default', 'shallow-history', 'service-default']:
             changed = copy.deepcopy(value)
             j = changed['jobs']['preview']
             if mutation == 'environment':
@@ -520,6 +632,8 @@ class Tests(unittest.TestCase):
                 changed['env'] = j['steps'][1].pop('env')
             elif mutation == 'shallow-history':
                 j['steps'][0]['with']['fetch-depth'] = 1
+            elif mutation == 'service-default':
+                changed['on']['workflow_dispatch']['inputs']['service']['default'] = 'full'
             else:
                 changed['on']['workflow_dispatch']['inputs']['upload']['default'] = True
             with self.subTest(mutation=mutation), self.assertRaises((AssertionError, KeyError)):

@@ -2,9 +2,12 @@
 
 The production entry point can compose the existing native session client from
 three explicit release inputs: `PROSODY_ORIGIN`, `PROSODY_ISSUER_ORIGIN` and
-`PROSODY_RESOURCE_AUDIENCE`. No value is inferred from another, and no production
-value is selected by this source change. The reviewed release workflow supplies
-none of these inputs, so released previews remain sign-in disabled.
+`PROSODY_RESOURCE_AUDIENCE`. No value is inferred from another. The reviewed
+release workflow defaults to `service=preview`, which supplies none of these
+inputs, so released previews remain sign-in disabled. Its explicit
+`service=full` selection supplies one reviewed complete triple bound to the
+LIVE deployed issuer (`https://api.prosody.chat`, audience
+`https://api.prosody.chat/`); see TESTFLIGHT-PREVIEW.md "Service binding".
 
 All three absent preserves that disabled state. Partial or malformed configuration
 refuses the entire binding; main renders the unavailable sign-in state with no
@@ -43,8 +46,10 @@ run42526428033 reports VALID/not expired. Tester assignment/compliance/visibilit
 and device installation remain unverified. No duplicate upload is permitted.
 This bootstrap is newer source and is not in build42.
 
-At the last read, the selected backend name had no DNS answer (NXDOMAIN), and
-there was no composed/deployed Prosody application host. The AMOS integration
+At that historical read (2026-11), the selected backend name had no DNS answer
+(NXDOMAIN), and there was no composed/deployed Prosody application host. This
+is superseded: since 2026-12-16 the account issuer is LIVE at
+https://api.prosody.chat (account services only; see TESTFLIGHT-PREVIEW.md). The AMOS integration
 request on PR514 remains unanswered; its qualified finite-document V2 public
 host is bounded nonpublication evidence, not published feed/media or complete
 worker/enrollment/deployment acceptance. Domain integration remains Prosody's
