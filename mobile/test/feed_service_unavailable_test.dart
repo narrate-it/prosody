@@ -118,6 +118,44 @@ void main() {
     );
   });
 
+  testWidgets('authority denial keeps the session error, not the launch state', (
+    tester,
+  ) async {
+    await run(
+      tester,
+      () => http.Response('denied', 401),
+      () async {
+        expect(find.text(notLaunched), findsNothing);
+        expect(find.text(explanation), findsNothing);
+        expect(find.text('Your session has expired. Sign in again.'),
+            findsOneWidget);
+        expect(find.byType(PageView), findsNothing);
+      },
+    );
+  });
+
+  testWidgets('success after a non-404 failure clears the stale error', (
+    tester,
+  ) async {
+    var recovered = false;
+    await run(
+      tester,
+      () => recovered
+          ? http.Response(jsonEncode({'feeds': <Object>[]}), 200)
+          : http.Response('unavailable', 500),
+      () async {
+        expect(find.text('Could not complete this request. Please try again.'),
+            findsOneWidget);
+        recovered = true;
+        await _flush(tester, () => tester.tap(find.text('Refresh')));
+        expect(find.text('A little quiet, for now.'), findsOneWidget);
+        expect(find.text('Could not complete this request. Please try again.'),
+            findsNothing);
+        expect(find.text(notLaunched), findsNothing);
+      },
+    );
+  });
+
   testWidgets('refresh clears the not-launched state when the service answers', (
     tester,
   ) async {

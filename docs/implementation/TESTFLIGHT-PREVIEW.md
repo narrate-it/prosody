@@ -31,8 +31,9 @@ B/C briefing pipeline is NOT landed (AMOS PR #514); the issuer serves account
 routes and answers `/prosody/v1/*` with 404 (`route.not_found`, observed live
 2026-12-17). The feed screen treats a 404 directory as that truth: it shows
 "Briefings haven’t launched yet." with a signed-in account explanation, never
-sample feeds or fabricated briefings, and clears the state only when a real
-directory load succeeds. Other failures keep the ordinary retryable error.
+sample feeds or fabricated briefings. Any newer directory outcome replaces
+that claim: success shows real content (and clears stale errors), while other
+failures keep the ordinary retryable error.
 Real-iPhone browser-return, expiry and revocation acceptance remains a separate
 owner gate; a full-binding upload does not qualify the full-service beta
 (SERVICE-PLAN steps 5–7).
