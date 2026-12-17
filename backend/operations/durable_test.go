@@ -159,7 +159,7 @@ func successResult() provider.RewriteResult {
 
 func unknownResult() (provider.RewriteResult, error) {
 	r := provider.RewriteResult{
-		Outcome: provider.Outcome{State: provider.MayHaveActed, GenerationID: "gen-2", RequestID: "req-2"},
+		Outcome:       provider.Outcome{State: provider.MayHaveActed, GenerationID: "gen-2", RequestID: "req-2"},
 		ChargedTokens: 40, ChargedMicroUSD: 9, ChargeBasis: provider.BasisReserved,
 	}
 	return r, &provider.AttemptError{Outcome: r.Outcome, Cause: errors.New("transport lost")}
@@ -562,7 +562,6 @@ func TestPublicationFencesAndReadRefusals(t *testing.T) {
 		t.Fatal("tombstoned published resource served")
 	}
 }
-
 
 // Fail-closed journal integrity: an internally inconsistent journal row refuses
 // reconciliation, and a no-effect attestation contradicting a journaled artifact

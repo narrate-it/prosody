@@ -144,6 +144,9 @@ func (s *Service) executeScript(ctx context.Context, job jobs.Job, report *Repor
 	case priorRefuse:
 		return ErrUnavailable
 	case priorReuse:
+		if recomputed, rerr := s.plan.paidDecl.DigestRequestV1(prior.RequestBytes); rerr != nil || recomputed != prior.RequestSHA256 {
+			return ErrUnavailable
+		}
 		if _, _, err := s.artifacts.Get(ctx, provider.KindScript, prior.ArtifactSHA256); err == nil {
 			report.AttemptID = prior.AttemptID
 			return s.publish(ctx, job, payload.target(), prior.AttemptID, report)
@@ -264,7 +267,7 @@ func (s *Service) executeScript(ctx context.Context, job jobs.Job, report *Repor
 		// by the paiddispatch contract). Legacy generic safe retry.
 		journalErr := s.markOutcome(ctx, identity.AttemptID, string(provider.NotDispatched), result)
 		if rerr := s.store.Resolve(ctx, job, s.owner, jobs.Resolution{Kind: jobs.ResolutionRetrySafe, RetryAfter: s.retry}); rerr != nil {
-			return rerr
+			return errors.Join(rerr, journalErr)
 		}
 		report.Outcome = "not_dispatched"
 		if errors.Is(err, errKeyUnavailable) {
@@ -292,10 +295,10 @@ func (s *Service) executeScript(ctx context.Context, job jobs.Job, report *Repor
 		return nil
 	}
 	// UNKNOWN committed: journal the provisional settlement AFTER known COMMIT.
-	if err := s.markSettlement(ctx, identity.AttemptID, string(paiddispatch.SettledUnknownV1)); err != nil {
-		return err
-	}
 	report.Outcome = "unknown"
+	if err := s.markSettlement(ctx, identity.AttemptID, string(paiddispatch.SettledUnknownV1)); err != nil {
+		return fmt.Errorf("unknown committed but settlement journaling failed: %w", err)
+	}
 	return nil
 }
 
@@ -387,16 +390,16 @@ func (s *Service) reconcileScript(ctx context.Context, job jobs.Job, report *Rep
 		return err
 	}
 	if noEffect {
-		if err := s.markSettlement(ctx, prior.AttemptID, string(paiddispatch.SettledNoEffectV1)); err != nil {
-			return err
-		}
 		report.Outcome = "no_effect"
+		if err := s.markSettlement(ctx, prior.AttemptID, string(paiddispatch.SettledNoEffectV1)); err != nil {
+			return fmt.Errorf("no-effect committed but settlement journaling failed: %w", err)
+		}
 		return nil
 	}
-	if err := s.markSettlement(ctx, prior.AttemptID, string(paiddispatch.SettledUnknownV1)); err != nil {
-		return err
-	}
 	report.Outcome = "unknown"
+	if err := s.markSettlement(ctx, prior.AttemptID, string(paiddispatch.SettledUnknownV1)); err != nil {
+		return fmt.Errorf("unknown committed but settlement journaling failed: %w", err)
+	}
 	return nil
 }
 
