@@ -32,8 +32,10 @@ import (
 	"net/http/cookiejar"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/ajent-social/amos/apphost"
@@ -186,10 +188,14 @@ func run() error {
 	fmt.Println("PASSWORD=" + password)
 	fmt.Println("CLIENT_ID=prosody-ios REDIRECT_URI=run.prosody.prosody:/oauth/callback")
 	fmt.Println("serving; press Ctrl-C to stop")
+	// Serve until interrupted; the provisioning timeout above does not bound the
+	// qualification session.
+	sigCtx, stop := signal.NotifyContext(serveCtx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	select {
 	case err := <-done:
 		return err
-	case <-ctx.Done():
+	case <-sigCtx.Done():
 		return nil
 	}
 }

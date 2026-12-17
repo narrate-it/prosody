@@ -117,7 +117,7 @@ func run() error {
 		"materialKeys":        refsJSON(nativeCfg.MaterialKeys),
 		"rateKey":             refJSON(nativeCfg.RateKey),
 		"database":            cust.Database, "runtimeRole": "prosody_runtime",
-		"nativeMethods": map[string]any{"operation": methodsReceipt.Operation, "state": methodsReceipt.State, "created": methodsReceipt.Created},
+		"nativeMethods": map[string]any{"operation": methodsReceipt.Operation, "state": methodsReceipt.State, "created": methodsReceipt.Created, "requestSHA256": methodsReceipt.RequestSHA256, "profileSHA256": methodsReceipt.ProfileSHA256},
 	}
 	out := filepath.Join(root, "db", "installation.json")
 	data, _ := json.MarshalIndent(meta, "", "  ")

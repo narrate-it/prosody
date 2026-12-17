@@ -11,9 +11,12 @@ plus credentials so the full journey can be exercised with an external
 cookie-jar client (curl).
 
 It never touches a non-fixture database: the target database name must begin
-with `amos_identity_test_`. Credentials are read from a private roles file and
-never printed by the harness itself. It performs no deployment, signing, or
-paid-provider action.
+with `amos_identity_test_`. Database role passwords are read from a private
+roles file and never printed; the harness does print the synthetic fixture
+account email/password (a constant, public-safe qualification credential) so an
+external client can sign in. It performs no deployment, signing, or paid-provider
+action. The host serves until interrupted (Ctrl-C); the provisioning timeout
+does not bound the qualification session.
 
 ## Prerequisites
 
@@ -55,6 +58,19 @@ Passwordless: `POST /magic-link` → captured mail link → `GET /magic-link?…
 preview → `POST /magic-link/confirm` (JSON) returns `next=/oauth/consent` →
 consent → app callback. Without a pending flow, sign-in returns `303 /` and the
 account home serves `200` (no `/todos` dead-end).
+
+## Existing installation (operator runbook)
+
+The installer provisions a *fresh* installation (`InstallFresh` then
+`EnableNativeMethods`); it regenerates scope/keys and refuses an already-installed
+database. An existing installation (for example the live account host) reaches
+`combined19` by running `identitybootstrap.EnableNativeMethods` once as a separate
+operator action under the installation's original custody (its persisted scope,
+recovery key set, and organization capacity binding), before deploying a host
+composition that selects `NativeMethods`. Host readiness fails closed if the
+`combined19` schema is absent, so deploying the composition early is refused
+rather than silently degraded. This runbook step is deployment authority and is
+not performed by this source change or the harness.
 
 ## Obtained result (2026-12-17)
 
