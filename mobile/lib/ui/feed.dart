@@ -54,6 +54,9 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
   Feed? _feed;
   List<Briefing> _items = [];
   String? _error, _cursor;
+  // The account issuer is live but the briefing service has not launched
+  // (B/C pipeline pending). A 404 directory is that truth, not a retryable bug.
+  bool _serviceUnavailable = false;
   FeedPagination _pagination = FeedPagination();
   bool _loading = true, _more = false;
   bool _signingOut = false, _sessionEnding = false;
@@ -83,7 +86,11 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
     try {
       final feeds = await widget.api.feeds();
       if (!mounted || revision != _loadRevision || _signingOut) return;
-      setState(() => _feeds = feeds);
+      setState(() {
+        _feeds = feeds;
+        _serviceUnavailable = false;
+        _error = null;
+      });
       if (feeds.isEmpty) {
         setState(() => _loading = false);
         return;
@@ -93,6 +100,7 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
       if (mounted && revision == _loadRevision && !_signingOut) {
         setState(() {
           _loading = false;
+          _serviceUnavailable = e is ApiFailure && e.status == 404;
           _error = e is ApiFailure ? e.message : 'Could not load your inbox.';
         });
       }
@@ -488,13 +496,17 @@ class _FeedScreenState extends State<FeedScreen> with WidgetsBindingObserver {
                   const ProsodyMark(size: 72),
                   const SizedBox(height: 28),
                   Text(
-                    _error ?? 'A little quiet, for now.',
+                    _serviceUnavailable
+                        ? 'Briefings haven’t launched yet.'
+                        : _error ?? 'A little quiet, for now.',
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.headlineMedium,
                   ),
                   const SizedBox(height: 16),
                   Text(
-                    _error == null
+                    _serviceUnavailable
+                        ? 'You’re signed in to your Prosody account. The briefing service isn’t live yet, so there’s nothing to listen to. Your briefings will appear here once it launches.'
+                        : _error == null
                         ? 'Your agents’ next briefings will arrive here. Check activity for briefings still being prepared.'
                         : 'Your place is safe. Try loading this space again.',
                     textAlign: TextAlign.center,

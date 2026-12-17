@@ -14,6 +14,21 @@ void main() {
     );
   });
 
+  test('the exact reviewed live-issuer release triple composes', () {
+    // Mirrors FULL_SERVICE_BINDING in scripts/testflight-preview.py and the
+    // deployed backend/authhost/host.go constants. Construction is not proof
+    // of registration or access; it only admits the binding for real use.
+    final config = ServiceConfiguration.parse(
+      origin: 'https://api.prosody.chat',
+      issuer: 'https://api.prosody.chat',
+      audience: 'https://api.prosody.chat/',
+    )!;
+    expect(config.origin.toString(), 'https://api.prosody.chat');
+    final session = config.createSession();
+    expect(session.configuration.issuer.toString(), 'https://api.prosody.chat');
+    expect(session.configuration.audience, 'https://api.prosody.chat/');
+  });
+
   test(
     'explicit configuration constructs real native client with exact binding',
     () {
