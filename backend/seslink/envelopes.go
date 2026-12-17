@@ -18,9 +18,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// envelopeTable is the consumer-owned protected retention journal. The runtime
-// role holds SELECT and INSERT only: evidence is insert-only, conflicting
-// evidence is retained for review, and nothing is ever overwritten.
+// envelopeTable is the consumer-owned protected retention journal. The
+// dedicated event role (EventsRole) holds SELECT and INSERT only: evidence is
+// insert-only, conflicting evidence is retained for review, and nothing is
+// ever overwritten. The issuer runtime role holds no privileges here.
 const envelopeTable = "prosody_events.sns_envelopes"
 
 // EnvelopeStore implements ses.RawSNSEventSource over protected PostgreSQL

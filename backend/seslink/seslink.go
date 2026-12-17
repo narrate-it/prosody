@@ -27,7 +27,28 @@ const (
 	// Origin and From bind the sender to the Prosody native account issuer.
 	Origin = "https://api.prosody.chat"
 	From   = "noreply@prosody.chat"
+
+	// EventsRole is the dedicated restricted database login for the envelope
+	// journal. The AMOS company18 readiness boundary admits the issuer runtime
+	// role only while it holds zero privileges outside the public schema, so
+	// the consumer-owned journal must never share that login. The event role
+	// holds CONNECT plus USAGE/SELECT/INSERT on the journal only (schema.sql).
+	EventsRole = "prosody_events"
 )
+
+// EventsDatabase projects the journal connection from the issuer runtime
+// configuration, substituting the dedicated event-role credential from
+// operator custody. It fails visibly when that credential is absent; it never
+// falls back to the issuer runtime role.
+func EventsDatabase(db storage.RuntimeConfig, roles map[string]string) (storage.RuntimeConfig, error) {
+	password := roles[EventsRole]
+	if password == "" {
+		return storage.RuntimeConfig{}, fmt.Errorf("envelope journal requires the dedicated %s role credential in db/roles.json custody; the issuer runtime role must hold no journal privileges", EventsRole)
+	}
+	db.User = EventsRole
+	db.Password = password
+	return db, nil
+}
 
 // CertificatePin is one trusted regional SNS signing certificate. The PEM must
 // be obtained independently over verified SNS HTTPS, its provenance validated

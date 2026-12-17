@@ -89,7 +89,14 @@ func run(recipient string, wait time.Duration) error {
 		ApplicationID:  uuid.MustParse(inst.Scope.ApplicationID),
 		EnvironmentID:  uuid.MustParse(inst.Scope.EnvironmentID),
 	}
-	sub, err := seslink.Open(ctx, c, realm, db)
+	// The journal uses the dedicated event-role login, never the issuer
+	// runtime role (the AMOS readiness boundary requires the runtime role to
+	// hold zero privileges outside the public schema).
+	eventsDB, err := seslink.EventsDatabase(db, roles.Roles)
+	if err != nil {
+		return err
+	}
+	sub, err := seslink.Open(ctx, c, realm, eventsDB)
 	if err != nil {
 		return err
 	}

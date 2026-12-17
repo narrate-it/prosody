@@ -59,10 +59,14 @@ func dbCustody(t *testing.T) (storage.RuntimeConfig, map[string]string, bool) {
 	if decoded, err := base64.StdEncoding.DecodeString(ssl.CA); err == nil {
 		ca = decoded
 	}
-	return storage.RuntimeConfig{
+	db, err := EventsDatabase(storage.RuntimeConfig{
 		Host: roles.Host, Port: roles.Port, Database: inst.Database,
 		User: inst.RuntimeRole, Password: roles.Roles[inst.RuntimeRole], RootCAPEM: ca,
-	}, roles.Roles, true
+	}, roles.Roles)
+	if err != nil {
+		t.Fatalf("event-role custody: %v", err)
+	}
+	return db, roles.Roles, true
 }
 
 func TestEnvelopeStoreRealDB(t *testing.T) {
@@ -108,12 +112,24 @@ func TestEnvelopeStoreRealDB(t *testing.T) {
 		t.Fatalf("second job evidence lost, found=%v err=%v", found, err)
 	}
 
-	// The runtime role must not be able to overwrite or delete evidence.
+	// The event role must not be able to overwrite or delete evidence.
 	if err := store.pool.QueryRow(ctx, `SELECT has_table_privilege($1, $2, 'UPDATE')`, db.User, envelopeTable).Scan(&ok); err != nil || ok {
-		t.Fatalf("runtime must not hold UPDATE (ok=%v err=%v)", ok, err)
+		t.Fatalf("event role must not hold UPDATE (ok=%v err=%v)", ok, err)
 	}
 	if err := store.pool.QueryRow(ctx, `SELECT has_table_privilege($1, $2, 'DELETE')`, db.User, envelopeTable).Scan(&ok); err != nil || ok {
-		t.Fatalf("runtime must not hold DELETE (ok=%v err=%v)", ok, err)
+		t.Fatalf("event role must not hold DELETE (ok=%v err=%v)", ok, err)
+	}
+
+	// The issuer runtime role must hold no journal privileges at all: the AMOS
+	// company18 readiness boundary admits it only with zero privileges outside
+	// the public schema.
+	for _, priv := range []string{"SELECT", "INSERT", "UPDATE", "DELETE"} {
+		if err := store.pool.QueryRow(ctx, `SELECT has_table_privilege($1, $2, $3)`, "prosody_runtime", envelopeTable, priv).Scan(&ok); err != nil || ok {
+			t.Fatalf("issuer runtime role must not hold %s on the journal (ok=%v err=%v)", priv, ok, err)
+		}
+	}
+	if err := store.pool.QueryRow(ctx, `SELECT has_schema_privilege($1, 'prosody_events', 'USAGE')`, "prosody_runtime").Scan(&ok); err != nil || ok {
+		t.Fatalf("issuer runtime role must not hold USAGE on prosody_events (ok=%v err=%v)", ok, err)
 	}
 
 	// Owner custody cleans the test rows; the runtime role never deletes.
