@@ -29,6 +29,31 @@ ROOT = Path(__file__).resolve().parent.parent
 BUNDLE = 'run.sire.prosody'
 ORIGIN = 'https://api.appstoreconnect.apple.com'
 
+# The one reviewed full-service binding: the LIVE deployed issuer's registered
+# native client (backend/authhost/host.go). Values are public configuration, not
+# secrets or proof of access. The triple is supplied complete or not at all;
+# mobile's ServiceConfiguration.parse still refuses any partial/invalid binding.
+FULL_SERVICE_BINDING = (
+    ('PROSODY_ORIGIN', 'https://api.prosody.chat'),
+    ('PROSODY_ISSUER_ORIGIN', 'https://api.prosody.chat'),
+    ('PROSODY_RESOURCE_AUDIENCE', 'https://api.prosody.chat/'),
+)
+
+
+def service_dart_defines(service):
+    """Return the complete reviewed binding or none; never a partial triple."""
+    if service == 'preview':
+        return []
+    if service != 'full':
+        raise Blocked('Unknown service binding; no build attempted')
+    return ['--dart-define=' + name + '=' + value for name, value in FULL_SERVICE_BINDING]
+
+
+def flutter_build_command(flutter, name, number, service):
+    """One unsigned release build; sign-in is enabled only by the full binding."""
+    return [str(flutter), 'build', 'ios', '--release', '--no-codesign',
+            '--build-name', name, '--build-number', number, *service_dart_defines(service)]
+
 
 class Blocked(Exception):
     """Fixed safe release failure; raw tool/API diagnostics stay private."""
@@ -453,7 +478,7 @@ def owned_archive(cache_name, expected_cdhash, revision):
             or prior.get('signingProbe') != 'PASSED'
             or not isinstance(prior.get('revision'), str)
             or not re.fullmatch('[0-9a-f]{40}', prior['revision'])):
-        raise Blocked('Archive receipt is not an unuploaded signed preview')
+        raise Blocked('Archive receipt is not an unuploaded signed archive')
     for args in (['git', 'merge-base', '--is-ancestor', prior['revision'], revision],
                  ['git', 'diff', '--quiet', prior['revision'], revision, '--', 'mobile']):
         if subprocess.run(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15).returncode:
@@ -467,8 +492,10 @@ def owned_archive(cache_name, expected_cdhash, revision):
     return archive, prior
 
 
-def resume_binding(prior, version, build, identity, profile):
-    """Refuse a stale/colliding Apple selection or a changed approved signing profile."""
+def resume_binding(prior, version, build, identity, profile, service):
+    """Refuse a stale/colliding Apple selection, changed profile or changed service binding."""
+    if prior.get('service', 'preview') != service:
+        raise Blocked('Archive service binding no longer matches')
     if any(prior.get(k) != v for k, v in
            (('version', version), ('build', build), ('identity', identity), ('profile', profile))):
         raise Blocked('Archive version, build or signing selection no longer matches')
@@ -484,10 +511,13 @@ def check_archive_cdhash(tools, archive, expected):
     if hashes != [expected]:
         raise Blocked('Archive signature identity does not match frozen reference')
 
-def release(upload, signing_probe_only=False, resume_archive='', archive_cdhash=''):
-    """Build current preview on trusted main; upload only with explicit invocation."""
+def release(upload, signing_probe_only=False, resume_archive='', archive_cdhash='', service='preview'):
+    """Build the selected service binding on trusted main; upload only explicitly."""
     if (upload and signing_probe_only) or (signing_probe_only and resume_archive) or bool(resume_archive) != bool(archive_cdhash):
         raise Blocked('Incompatible or incomplete release mode')
+    defines = service_dart_defines(service)
+    if signing_probe_only and service != 'preview':
+        raise Blocked('Signing probe carries no service binding')
     os.umask(0o077)
     if (os.environ.get('GITHUB_REPOSITORY') != 'narrate-it/prosody'
             or os.environ.get('GITHUB_REF') != 'refs/heads/main' or os.environ.get('RUNNER_OS') != 'macOS'):
@@ -528,7 +558,7 @@ def release(upload, signing_probe_only=False, resume_archive='', archive_cdhash=
         [x['attributes']['version'] for x in builds['data']])
     identity, profile = signing_profile(team, keychain)
     if resumed:
-        resume_binding(resumed[1], name, number, identity, profile)
+        resume_binding(resumed[1], name, number, identity, profile, service)
     admitted = capacity()
     folder = Path(tempfile.mkdtemp(prefix='prosody-testflight-', dir=Path.home() / 'Library/Caches'))
     parent = os.open(folder.parent, os.O_RDONLY | os.O_DIRECTORY)
@@ -544,7 +574,8 @@ def release(upload, signing_probe_only=False, resume_archive='', archive_cdhash=
         raise Blocked('Build lease not acquired; no retry or foreign-token action')
     token = match[1]
     receipt = {'revision': revision, 'version': name, 'build': number, 'capacity': admitted,
-               'uploadState': 'NOT ATTEMPTED', 'profile': profile, 'identity': identity, 'ownedLease': token}
+               'uploadState': 'NOT ATTEMPTED', 'profile': profile, 'identity': identity, 'ownedLease': token,
+               'service': service, 'dartDefines': defines}
     tools = None
     try:
         tools = Tools(folder)
@@ -563,8 +594,7 @@ def release(upload, signing_probe_only=False, resume_archive='', archive_cdhash=
         else:
             flutter = Path.home() / 'develop/flutter/bin/flutter'
             tools.call('locked-dependencies', [str(flutter), 'pub', 'get', '--enforce-lockfile'], ROOT / 'mobile', 180)
-            tools.call('flutter-release', [str(flutter), 'build', 'ios', '--release', '--no-codesign',
-                       '--build-name', name, '--build-number', number], ROOT / 'mobile', 1200)
+            tools.call('flutter-release', flutter_build_command(flutter, name, number, service), ROOT / 'mobile', 1200)
             archive = folder / 'AgentProsody.xcarchive'
             require_unlocked_keychain(keychain)
             tools.call('signed-archive', archive_command(team, identity, profile, keychain, archive), ROOT / 'mobile/ios', 1200)
@@ -599,7 +629,7 @@ def release(upload, signing_probe_only=False, resume_archive='', archive_cdhash=
                     upload_resumed_once(tools, folder, receipt, ipas[0], auth, archive, resumed[1])
                 else:
                     upload_once(tools, folder, receipt, ipas[0], auth)
-        print('PASS: Preview archive/export' + (' and upload accepted; processing remains unverified.' if upload else ' complete; no upload requested.'), flush=True)
+        print('PASS: ' + service + ' archive/export' + (' and upload accepted; processing remains unverified.' if upload else ' complete; no upload requested.'), flush=True)
     finally:
         try:
             if tools is not None and tools.cleanup_unconfirmed is True:
@@ -622,13 +652,14 @@ def main():
     mode.add_argument('--signing-probe-only', action='store_true')
     parser.add_argument('--resume-archive', default='')
     parser.add_argument('--archive-cdhash', default='')
+    parser.add_argument('--service', choices=('preview', 'full'), default='preview')
     args = parser.parse_args()
     def stop(signum, frame):
         """Unwind owned child groups, credential files and lease on termination."""
         raise Blocked('Release interrupted; inspect retained receipt before retry')
     signal.signal(signal.SIGTERM, stop)
     try:
-        release(args.upload, args.signing_probe_only, args.resume_archive, args.archive_cdhash)
+        release(args.upload, args.signing_probe_only, args.resume_archive, args.archive_cdhash, args.service)
     except Blocked as error:
         print('BLOCKED: ' + str(error), flush=True)
         return 1

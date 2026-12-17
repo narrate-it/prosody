@@ -111,10 +111,19 @@ class ArchiveResume(unittest.TestCase):
 
     def test_binding_refuses_stale_selection(self):
         """Version/build collisions or changed profile/identity cannot be silently reused."""
-        p.resume_binding(self.receipt, '1.0.1', '41', 'IDENTITY', 'PROFILE')
+        p.resume_binding(self.receipt, '1.0.1', '41', 'IDENTITY', 'PROFILE', 'preview')
         for key in ('version', 'build', 'identity', 'profile'):
             with self.subTest(key=key), self.assertRaises(p.Blocked):
-                p.resume_binding({**self.receipt, key: 'CHANGED'}, '1.0.1', '41', 'IDENTITY', 'PROFILE')
+                p.resume_binding({**self.receipt, key: 'CHANGED'}, '1.0.1', '41', 'IDENTITY', 'PROFILE', 'preview')
+
+    def test_binding_refuses_changed_service(self):
+        """A preview archive cannot be uploaded as full service, or the reverse."""
+        with self.assertRaises(p.Blocked):
+            p.resume_binding(self.receipt, '1.0.1', '41', 'IDENTITY', 'PROFILE', 'full')
+        full = {**self.receipt, 'service': 'full'}
+        p.resume_binding(full, '1.0.1', '41', 'IDENTITY', 'PROFILE', 'full')
+        with self.assertRaises(p.Blocked):
+            p.resume_binding(full, '1.0.1', '41', 'IDENTITY', 'PROFILE', 'preview')
 
     def test_cdhash_requires_one_exact_match(self):
         """Missing, changed or ambiguous signed identities cannot reach export."""

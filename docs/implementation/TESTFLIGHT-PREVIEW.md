@@ -5,6 +5,35 @@ for full RFC/backend completion. This does not enable unfinished production auth
 backend endpoints or paid generation. The stable app identity remains
 `run.sire.prosody`. Existing distribution setup is owner-managed.
 
+## Service binding (preview default; explicit full selection)
+
+The manual workflow takes a `service` choice, default `preview`. Preview passes
+no dart-defines, so released previews keep sign-in visibly disabled exactly as
+before. The explicit `full` selection appends one reviewed complete triple to
+the Flutter release build:
+
+- `PROSODY_ORIGIN=https://api.prosody.chat`
+- `PROSODY_ISSUER_ORIGIN=https://api.prosody.chat`
+- `PROSODY_RESOURCE_AUDIENCE=https://api.prosody.chat/`
+
+These are the LIVE deployed issuer's composed constants
+(`backend/authhost/host.go`: Origin/Audience, registered native client
+`prosody-ios`, private-use return `run.prosody.prosody:/oauth/callback`). The
+triple is a single reviewed constant in `scripts/testflight-preview.py`; it is
+supplied complete or not at all, and mobile's `ServiceConfiguration.parse`
+still refuses any partial or malformed binding without preview fallback. The
+receipt records the selected service and exact defines; archive resume refuses
+a service mismatch against the original receipt (absent field means preview).
+The signing probe carries no service binding.
+
+`full` enables native account sign-in against the deployed issuer only. The
+B/C briefing pipeline is NOT landed (AMOS PR #514); the issuer serves account
+routes and answers `/prosody/v1/*` with 404. A signed-in build must show that
+truthfully and must never fabricate feeds or briefings. Real-iPhone
+browser-return, expiry and revocation acceptance remains a separate owner gate;
+a full-binding upload does not qualify the full-service beta (SERVICE-PLAN
+steps 5–7).
+
 ## Invocation and scope
 
 After exact-source review and guarded main merge, dispatch the manual

@@ -2,9 +2,12 @@
 
 The production entry point can compose the existing native session client from
 three explicit release inputs: `PROSODY_ORIGIN`, `PROSODY_ISSUER_ORIGIN` and
-`PROSODY_RESOURCE_AUDIENCE`. No value is inferred from another, and no production
-value is selected by this source change. The reviewed release workflow supplies
-none of these inputs, so released previews remain sign-in disabled.
+`PROSODY_RESOURCE_AUDIENCE`. No value is inferred from another. The reviewed
+release workflow defaults to `service=preview`, which supplies none of these
+inputs, so released previews remain sign-in disabled. Its explicit
+`service=full` selection supplies one reviewed complete triple bound to the
+LIVE deployed issuer (`https://api.prosody.chat`, audience
+`https://api.prosody.chat/`); see TESTFLIGHT-PREVIEW.md "Service binding".
 
 All three absent preserves that disabled state. Partial or malformed configuration
 refuses the entire binding; main renders the unavailable sign-in state with no
