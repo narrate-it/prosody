@@ -96,6 +96,14 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("install fresh: %w", err)
 	}
+	// Enable the combined19 native-methods profile (email link / passkey) the
+	// account host composition selects. This is the explicit owner extension from
+	// exact18; it is idempotent and never repairs partial state. An existing
+	// installation reaches the same state by running this operator action once.
+	methodsReceipt, err := identitybootstrap.EnableNativeMethods(ctx, cfg)
+	if err != nil {
+		return fmt.Errorf("enable native methods: %w", err)
+	}
 
 	// Persist non-secret installation metadata for the runtime host.
 	meta := map[string]any{
@@ -109,6 +117,7 @@ func run() error {
 		"materialKeys":        refsJSON(nativeCfg.MaterialKeys),
 		"rateKey":             refJSON(nativeCfg.RateKey),
 		"database":            cust.Database, "runtimeRole": "prosody_runtime",
+		"nativeMethods": map[string]any{"operation": methodsReceipt.Operation, "state": methodsReceipt.State, "created": methodsReceipt.Created, "requestSHA256": methodsReceipt.RequestSHA256, "profileSHA256": methodsReceipt.ProfileSHA256},
 	}
 	out := filepath.Join(root, "db", "installation.json")
 	data, _ := json.MarshalIndent(meta, "", "  ")
@@ -116,6 +125,7 @@ func run() error {
 		return err
 	}
 	fmt.Printf("installation %s state=%s created=%v\n", receipt.Version, receipt.State, receipt.Created)
+	fmt.Printf("native-methods %s state=%s created=%v\n", methodsReceipt.Operation, methodsReceipt.State, methodsReceipt.Created)
 	fmt.Printf("installationId=%s\n", scope.InstallationID)
 	fmt.Printf("metadata written to %s\n", out)
 	return nil

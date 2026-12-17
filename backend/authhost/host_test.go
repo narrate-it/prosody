@@ -27,8 +27,17 @@ func TestCompanyRecipe(t *testing.T) {
 	if p.Directory == nil || p.Organization == nil || p.Issuer == nil || p.Home == nil {
 		t.Fatal("company18 profile incomplete")
 	}
-	if p.NativeMethods != nil || p.OrganizationCreation != nil || p.MCP != nil || p.NativeAcceptedWorkRuntime != nil || len(p.NativeExtensions) != 0 || len(p.NativeFiniteReads) != 0 || p.NativeApplication != nil || p.Application != nil || p.Protocol != nil || p.NativePersonalOperations != nil || p.NativePersonalTOTP != nil || p.NativePersonalCheckout != nil || len(p.Routes) != 0 || len(p.AuthenticatedConsumerCallbacks) != 0 {
+	if p.OrganizationCreation != nil || p.MCP != nil || p.NativeAcceptedWorkRuntime != nil || len(p.NativeExtensions) != 0 || len(p.NativeFiniteReads) != 0 || p.NativeApplication != nil || p.Application != nil || p.Protocol != nil || p.NativePersonalOperations != nil || p.NativePersonalTOTP != nil || p.NativePersonalCheckout != nil || len(p.Routes) != 0 || len(p.AuthenticatedConsumerCallbacks) != 0 {
 		t.Fatal("unselected host capabilities enabled")
+	}
+	if p.NativeMethods == nil {
+		t.Fatal("native passwordless methods not selected")
+	}
+	if p.AuthReturnPolicy == nil || p.AuthReturnPolicy.Default != "/" || len(p.AuthReturnPolicy.Allowed) != 1 || p.AuthReturnPolicy.Allowed[0] != "/" {
+		t.Fatal("sign-in return policy does not bound the non-resumable fallback to the account home")
+	}
+	if err := p.AuthReturnPolicy.Validate(); err != nil {
+		t.Fatal(err)
 	}
 	if p.MaterialActiveKeyID != "" || len(p.MaterialKeys) != 0 || len(p.RateKey) != 0 || p.BusinessNavigation != nil || p.NativeDocumentRoles != nil || p.NativeExtensionsProfile != 0 {
 		t.Fatal("alternate key-material or document/navigation profile enabled")

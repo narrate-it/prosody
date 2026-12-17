@@ -16,6 +16,7 @@ import (
 	"github.com/ajent-social/amos/identity/issuer"
 	"github.com/ajent-social/amos/recovery/filestore"
 	"github.com/ajent-social/amos/storage"
+	"github.com/ajent-social/amos/ui/authpassword"
 )
 
 const (
@@ -63,6 +64,16 @@ func productionConfig(c Config) apphost.ProductionConfig {
 		EmailFrom:   Sender,
 		EmailSender: c.EmailSender,
 		Home:        http.HandlerFunc(accountHome),
+		// Passwordless native methods (email link / passkey) let the iPhone
+		// OAuth journey complete without a password round-trip. The combined19
+		// schema must be enabled by the operator (identitybootstrap.EnableNativeMethods)
+		// before this composition starts; readiness refuses a missing profile.
+		NativeMethods: &apphost.NativeMethodsConfig{},
+		// The account host serves no /todos application route. When no pending
+		// issuer flow can resume, sign-in lands on the account home rather than a
+		// dead-end. A valid pending flow still resumes /oauth/consent through the
+		// issuer continuation; this policy only bounds the non-resumable fallback.
+		AuthReturnPolicy: &authpassword.ReturnPolicy{Default: "/", Allowed: []string{"/"}},
 	}
 }
 
