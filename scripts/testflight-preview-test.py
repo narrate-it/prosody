@@ -377,7 +377,8 @@ class Tests(unittest.TestCase):
         """An unrecognized binding fails before credentials, native calls or the lease."""
         with patch.dict(os.environ, {}, clear=True), patch.object(p, 'load_asc') as load, \
              patch.object(p, 'require_unlocked_keychain') as native, \
-             patch.object(p.subprocess, 'run') as effects, self.assertRaises(p.Blocked):
+             patch.object(p.subprocess, 'run') as effects, \
+             self.assertRaisesRegex(p.Blocked, 'Unknown service binding'):
             p.release(True, service='bogus')
         load.assert_not_called()
         native.assert_not_called()
@@ -385,7 +386,8 @@ class Tests(unittest.TestCase):
 
     def test_probe_only_refuses_service_binding(self):
         """A disposable signing probe never carries a service selection."""
-        with patch.object(p, 'require_unlocked_keychain') as native, self.assertRaises(p.Blocked):
+        with patch.object(p, 'require_unlocked_keychain') as native, \
+             self.assertRaisesRegex(p.Blocked, 'Signing probe carries no service binding'):
             p.release(False, signing_probe_only=True, service='full')
         native.assert_not_called()
 

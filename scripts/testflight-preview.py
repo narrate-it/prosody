@@ -494,7 +494,8 @@ def owned_archive(cache_name, expected_cdhash, revision):
 
 def resume_binding(prior, version, build, identity, profile, service):
     """Refuse a stale/colliding Apple selection, changed profile or changed service binding."""
-    if prior.get('service', 'preview') != service:
+    if (prior.get('service', 'preview') != service
+            or prior.get('dartDefines', []) != service_dart_defines(service)):
         raise Blocked('Archive service binding no longer matches')
     if any(prior.get(k) != v for k, v in
            (('version', version), ('build', build), ('identity', identity), ('profile', profile))):

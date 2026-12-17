@@ -46,8 +46,10 @@ run42526428033 reports VALID/not expired. Tester assignment/compliance/visibilit
 and device installation remain unverified. No duplicate upload is permitted.
 This bootstrap is newer source and is not in build42.
 
-At the last read, the selected backend name had no DNS answer (NXDOMAIN), and
-there was no composed/deployed Prosody application host. The AMOS integration
+At that historical read (2026-11), the selected backend name had no DNS answer
+(NXDOMAIN), and there was no composed/deployed Prosody application host. This
+is superseded: since 2026-12-16 the account issuer is LIVE at
+https://api.prosody.chat (account services only; see TESTFLIGHT-PREVIEW.md). The AMOS integration
 request on PR514 remains unanswered; its qualified finite-document V2 public
 host is bounded nonpublication evidence, not published feed/media or complete
 worker/enrollment/deployment acceptance. Domain integration remains Prosody's

@@ -120,10 +120,17 @@ class ArchiveResume(unittest.TestCase):
         """A preview archive cannot be uploaded as full service, or the reverse."""
         with self.assertRaises(p.Blocked):
             p.resume_binding(self.receipt, '1.0.1', '41', 'IDENTITY', 'PROFILE', 'full')
-        full = {**self.receipt, 'service': 'full'}
+        full = {**self.receipt, 'service': 'full', 'dartDefines': p.service_dart_defines('full')}
         p.resume_binding(full, '1.0.1', '41', 'IDENTITY', 'PROFILE', 'full')
         with self.assertRaises(p.Blocked):
             p.resume_binding(full, '1.0.1', '41', 'IDENTITY', 'PROFILE', 'preview')
+
+    def test_binding_refuses_drifted_defines(self):
+        """A revised reviewed triple cannot silently reuse an older full archive."""
+        full = {**self.receipt, 'service': 'full', 'dartDefines': p.service_dart_defines('full')}
+        for defines in ([], full['dartDefines'][:2], full['dartDefines'] + ['--dart-define=X=Y']):
+            with self.subTest(defines=defines), self.assertRaises(p.Blocked):
+                p.resume_binding({**full, 'dartDefines': defines}, '1.0.1', '41', 'IDENTITY', 'PROFILE', 'full')
 
     def test_cdhash_requires_one_exact_match(self):
         """Missing, changed or ambiguous signed identities cannot reach export."""
