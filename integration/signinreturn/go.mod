@@ -3,7 +3,7 @@ module github.com/narrate-it/prosody/integration/signinreturn
 go 1.27.0
 
 require (
-	github.com/ajent-social/amos v0.0.0-20261113082644-595d8360504c
+	github.com/ajent-social/amos v0.0.0-20261217220538-ee25f30144b0
 	github.com/google/uuid v1.6.0
 )
 
