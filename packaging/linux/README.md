@@ -33,7 +33,9 @@ the session sitrep.
    by `prosody`, mode 0700.
 3. Deliver operator custody into `/var/lib/prosody-custody` (owner `prosody`):
    `db/` (installation.json with `storeDir` rewritten to
-   `/var/lib/prosody-custody/keys/store`, roles.json, ssl.json), `keys/store`
+   `/var/lib/prosody-custody/keys/store`, roles.json — including the dedicated
+   `prosody_events` journal role, never the issuer runtime role, for the SNS
+   envelope journal — ssl.json), `keys/store`
    (0700 dirs, 0600 key files), `tls/` (cert.pem/key.pem 0600), `ses.json`,
    `cursor.key` (0600, persistent), `aws/` (prosody-ses profile only, 0600).
    Secrets never enter the host binary, image or unit file.

@@ -58,8 +58,15 @@ No other principal or resource is admitted. Deletion actions remain absent.
    (`arn:aws:ses:us-west-2:<account>:identity/prosody.chat`), configurationSet,
    credentialProfile, queueUrl, and `trustedCertificates`
    (`signingCertUrl` + `certificatePem`).
-4. Apply `backend/seslink/schema.sql` with owner DB custody (already applied
-   to `prosody-db` on 2026-11-13).
+4. Create the dedicated journal login `prosody_events` (restricted LOGIN:
+   CONNECT only on the database, no CREATE/TEMP, no role memberships; password
+   into `db/roles.json` custody), then apply `backend/seslink/schema.sql` with
+   owner DB custody. The journal grants belong to `prosody_events` only: the
+   AMOS company18 readiness boundary admits the issuer runtime role
+   (`prosody_runtime`) only while it holds zero privileges outside the public
+   schema, so it must hold no journal privileges. The schema revokes the
+   pre-2026-12-16 runtime-role grants on re-apply (first applied to
+   `prosody-db` on 2026-11-13; grant separation applied 2026-12-16).
 5. Qualify the real journey: `PROSODY_PRIVATE=<custody> go run
    ./backend/sesqualify -recipient <verified address>` sends one real SES
    sign-in email, ingests the signed Send evidence and reconciles to an

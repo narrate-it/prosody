@@ -25,6 +25,7 @@ import (
 	"github.com/ajent-social/amos/storage"
 	"github.com/google/uuid"
 	"github.com/narrate-it/prosody/backend/authhost"
+	"github.com/narrate-it/prosody/backend/seslink"
 )
 
 func main() {
@@ -98,7 +99,14 @@ func run() error {
 		RootCAPEM: ca, StartupTimeout: 30 * time.Second,
 		MaxOpenConns: 8, MaxIdleConns: 4, ConnMaxLifetime: 5 * time.Minute, ConnMaxIdleTime: time.Minute,
 	}
-	sub, err := openSES(ctx, root, inst, db)
+	// The envelope journal uses its own restricted login: the AMOS readiness
+	// boundary admits the issuer runtime role only with zero privileges
+	// outside the public schema. Absent event-role custody is a visible refusal.
+	eventsDB, err := seslink.EventsDatabase(db, roles.Roles)
+	if err != nil {
+		return err
+	}
+	sub, err := openSES(ctx, root, inst, eventsDB)
 	if err != nil {
 		return err
 	}
