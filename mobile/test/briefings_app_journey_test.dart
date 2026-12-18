@@ -172,7 +172,10 @@ void main() {
           );
         case '/magic-link/confirm':
           final body = jsonDecode(request.body) as Map<String, dynamic>;
-          expectSync(body['challenge_id'], '01a28633-6a90-78b3-8cfe-ba9465f8dc65');
+          expectSync(
+            body['challenge_id'],
+            '01a28633-6a90-78b3-8cfe-ba9465f8dc65',
+          );
           expectSync(body['code'], '012345');
           expectSync(body.containsKey('token'), isFalse);
           return http.Response(
@@ -208,6 +211,12 @@ void main() {
       await tester.tap(find.text('Email me a code'));
       await settle(tester);
       expect(find.text('Verification code'), findsOneWidget);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).autofillHints,
+        contains(AutofillHints.oneTimeCode),
+      );
+      await tester.enterText(find.byType(TextField), '01234');
+      expect(requests, hasLength(1));
       await tester.enterText(
         find.widgetWithText(TextField, 'Verification code'),
         '012345',

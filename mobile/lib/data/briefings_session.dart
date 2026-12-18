@@ -203,7 +203,7 @@ class BriefingsSession {
       throw BriefingsSessionFailure(switch (response.statusCode) {
         429 => 'Too many sign-in links. Please wait a moment and try again.',
         400 => 'That email address could not be used to sign in.',
-        _ => 'Could not send a sign-in link. Please try again.',
+        _ => 'Could not send a code. Please try again.',
       });
     }
     final setCookie = response.headers['set-cookie'];
@@ -217,7 +217,9 @@ class BriefingsSession {
         ? null
         : _cookieValue(setCookie, '$_flowCookiePrefix${flowName.group(1)}');
     if (flowName == null || value == null || value.isEmpty) {
-      throw const BriefingsSessionFailure('Sign-in link was not admitted.');
+      throw const BriefingsSessionFailure(
+        'Could not start sign-in. Please try again.',
+      );
     }
     _flowChallenge = flowName.group(1);
     _flowCookie = value;
@@ -258,7 +260,7 @@ class BriefingsSession {
         uri.queryParametersAll['challenge']?.length != 1 ||
         uri.queryParametersAll['token']?.length != 1) {
       throw const BriefingsSessionFailure(
-        'Paste the full sign-in link from your email.',
+        'This sign-in link is invalid. Request a new code.',
       );
     }
     final challenge = uri.queryParameters['challenge']!;
