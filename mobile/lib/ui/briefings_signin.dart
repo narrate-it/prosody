@@ -1,14 +1,12 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
+
 import 'package:flutter/material.dart';
 
 import '../data/briefings_session.dart';
 import 'theme.dart';
 
-/// Native passwordless sign-in for the live operations lane. The person enters
-/// their account email, receives a magic link, and pastes that link back here so
-/// the session cookie lands in THIS app (a Safari tap would sign in Safari).
-/// Truthful busy/error states; no credential is ever displayed or logged.
 class BriefingsSignIn extends StatefulWidget {
   final BriefingsSession session;
   final Future<void> Function() onSignedIn;
@@ -23,56 +21,76 @@ class BriefingsSignIn extends StatefulWidget {
 
 class _BriefingsSignInState extends State<BriefingsSignIn> {
   final _email = TextEditingController();
-  final _link = TextEditingController();
-  bool _busy = false, _linkSent = false;
+  final _code = TextEditingController();
+  static const _links = MethodChannel('run.prosody/associated_links');
+  bool _busy = false, _sent = false;
   String? _error;
 
   @override
+  void initState() {
+    super.initState();
+    _links.setMethodCallHandler((call) async {
+      if (call.method == 'link') await _open(call.arguments as String);
+    });
+    unawaited(_initialLink());
+  }
+
+  Future<void> _initialLink() async {
+    try {
+      final url = await _links.invokeMethod<String>('take');
+      if (mounted && url != null) await _open(url);
+    } on MissingPluginException {
+      return;
+    }
+  }
+
+  Future<void> _open(String url) =>
+      _run(() => widget.session.confirmLink(url, associated: true));
+
+  @override
   void dispose() {
+    _links.setMethodCallHandler(null);
     _email.dispose();
-    _link.dispose();
+    _code.dispose();
     super.dispose();
   }
 
-  Future<void> _request() async {
+  Future<void> _run(
+    Future<void> Function() action, {
+    bool sending = false,
+  }) async {
     if (_busy) return;
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      await widget.session.requestLink(_email.text);
-      if (mounted) setState(() => _linkSent = true);
-    } on BriefingsSessionFailure catch (failure) {
-      if (mounted) setState(() => _error = failure.message);
+      await action();
+      if (!mounted) return;
+      if (sending) {
+        _code.clear();
+        setState(() => _sent = true);
+      } else {
+        await widget.onSignedIn();
+      }
+    } on BriefingsSessionFailure catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } on PlatformException catch (e) {
+      if (mounted && e.code != 'cancelled') {
+        setState(() => _error = 'Could not sign in. Try an email code.');
+      }
     } catch (_) {
       if (mounted) {
-        setState(() => _error = 'Could not send a sign-in link. Please try again.');
+        setState(() => _error = 'Could not sign in. Please try again.');
       }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<void> _confirm() async {
-    if (_busy) return;
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      await widget.session.confirmLink(_link.text);
-      await widget.onSignedIn();
-    } on BriefingsSessionFailure catch (failure) {
-      if (mounted) setState(() => _error = failure.message);
-    } catch (_) {
-      if (mounted) {
-        setState(() => _error = 'Could not confirm sign-in. Please try again.');
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
+  void _request() => unawaited(
+    _run(() => widget.session.requestLink(_email.text), sending: true),
+  );
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -80,74 +98,102 @@ class _BriefingsSignInState extends State<BriefingsSignIn> {
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(32),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const SizedBox(height: 24),
-            const ProsodyMark(size: 72),
+            const Align(
+              alignment: Alignment.centerLeft,
+              child: ProsodyMark(size: 72),
+            ),
             const SizedBox(height: 28),
             Text(
-              'Sign in to Prosody',
+              _sent ? 'Check your email' : 'Sign in to Prosody',
               style: Theme.of(context).textTheme.headlineMedium,
             ),
             const SizedBox(height: 12),
-            const Text(
-              'We’ll email you a one-time sign-in link. Open the email, copy the '
-              'link, and paste it below. The link signs in this app only.',
-              style: TextStyle(fontSize: 16, height: 1.5),
+            Text(
+              _sent
+                  ? 'Enter the six-digit code sent to ${_email.text.trim()}.'
+                  : 'We’ll email you a six-digit code.',
+              style: const TextStyle(fontSize: 16, height: 1.5),
             ),
             const SizedBox(height: 28),
-            TextField(
-              controller: _email,
-              keyboardType: TextInputType.emailAddress,
-              autofillHints: const [AutofillHints.email],
-              autocorrect: false,
-              decoration: const InputDecoration(
-                labelText: 'Account email',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton(
-                onPressed: _busy ? null : _request,
-                child: Text(_busy && !_linkSent ? 'Sending…' : 'Email me a link'),
-              ),
-            ),
-            if (_linkSent) ...[
-              const SizedBox(height: 28),
-              const Text(
-                'Check your email. Copy the sign-in link and paste it here.',
-                style: TextStyle(fontSize: 16, height: 1.5),
-              ),
-              const SizedBox(height: 12),
+            if (!_sent) ...[
               TextField(
-                controller: _link,
+                controller: _email,
+                enabled: !_busy,
+                keyboardType: TextInputType.emailAddress,
+                autofillHints: const [AutofillHints.email],
                 autocorrect: false,
-                enableSuggestions: false,
-                maxLines: 2,
+                onSubmitted: (_) => _request(),
                 decoration: const InputDecoration(
-                  labelText: 'Sign-in link',
-                  hintText: 'https://api.prosody.chat/magic-link?…',
+                  labelText: 'Account email',
                   border: OutlineInputBorder(),
                 ),
               ),
               const SizedBox(height: 16),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  onPressed: _busy ? null : _confirm,
-                  child: Text(_busy ? 'Confirming…' : 'Continue'),
+              FilledButton(
+                onPressed: _busy ? null : _request,
+                child: const Text('Email me a code'),
+              ),
+              TextButton.icon(
+                onPressed: _busy
+                    ? null
+                    : () => _run(widget.session.signInWithPasskey),
+                icon: const Icon(Icons.key),
+                label: const Text('Sign in with a passkey'),
+              ),
+            ] else ...[
+              TextField(
+                key: const ValueKey('verification'),
+                controller: _code,
+                autofocus: true,
+                readOnly: _busy,
+                keyboardType: TextInputType.number,
+                autofillHints: const [AutofillHints.oneTimeCode],
+                enableSuggestions: false,
+                autocorrect: false,
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(6),
+                ],
+                style: const TextStyle(fontSize: 26, letterSpacing: 6),
+                textAlign: TextAlign.center,
+                decoration: const InputDecoration(
+                  labelText: 'Verification code',
+                  border: OutlineInputBorder(),
+                ),
+                onChanged: (value) {
+                  if (value.length == 6) {
+                    unawaited(_run(() => widget.session.confirmCode(value)));
+                  }
+                },
+              ),
+              const SizedBox(height: 16),
+              TextButton(
+                onPressed: _busy ? null : _request,
+                child: const Text('Send a new code'),
+              ),
+              TextButton(
+                onPressed: _busy
+                    ? null
+                    : () => setState(() {
+                        _sent = false;
+                        _error = null;
+                        _code.clear();
+                      }),
+                child: const Text('Use another email'),
+              ),
+            ],
+            if (_busy) const LinearProgressIndicator(),
+            if (_error != null)
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
               ),
-            ],
-            if (_error != null) ...[
-              const SizedBox(height: 20),
-              Text(
-                _error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-            ],
           ],
         ),
       ),
