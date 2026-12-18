@@ -97,7 +97,7 @@ func newOpsDB(t *testing.T) (*sql.DB, *sqlstore.Store) {
 	if err := ApplySchema(ctx, db); err != nil {
 		t.Fatalf("apply application schema: %v", err)
 	}
-	store, err := sqlstore.New(db, sqlstore.Config{MaxPayloadBytes: 64 << 10, MaxAttempts: 3, MaxReconciliationAttempts: 4, MaxLease: time.Minute, MaxRetryDelay: time.Minute})
+	store, err := sqlstore.New(db, sqlstore.Config{MaxPayloadBytes: 1 << 20, MaxAttempts: 3, MaxReconciliationAttempts: 4, MaxLease: time.Minute, MaxRetryDelay: time.Minute})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -381,6 +381,102 @@ func TestAudioChainingFromScriptIntake(t *testing.T) {
 	}
 	if f.calls != 1 || f.audioCalls != 1 {
 		t.Fatalf("expected one rewrite and one speech call, got %d/%d", f.calls, f.audioCalls)
+	}
+}
+
+// Regression (review finding 1): after a terminal audio failure the manual
+// intake is admitted again under a fresh idempotency key (a stable per-resource
+// key would return the dead job forever). The pending-job guard still refuses a
+// second intake while the first attempt is queued.
+func TestAudioRetryAfterTerminalFailure(t *testing.T) {
+	f := newOpsFixture(t, time.Minute)
+	script := f.submitScript(t)
+	if report, err := f.runOne(t); err != nil || report.Outcome != "published" {
+		t.Fatalf("script stage did not publish: %+v %v", report, err)
+	}
+	// First audio attempt: complete response, unusable (non-MPEG) output -> KNOWN
+	// terminal failure, job dead, audio_published_at stays NULL.
+	f.speech.fn = func(context.Context) (provider.SpeechResult, error) {
+		return provider.SpeechResult{Outcome: provider.Outcome{State: provider.ResponseReceived, GenerationID: "gen-bad"}, Audio: []byte("x"), ContentType: "audio/ogg"}, nil
+	}
+	bad := f.submitAudio(t, script.Resource.ID)
+	if report, err := f.runOne(t); err != nil || report.Outcome != "rejected" {
+		t.Fatalf("unusable audio output was not a terminal rejection: %+v %v", report, err)
+	}
+	if snap := f.jobSnapshot(t, bad.Job.ID); snap != "dead|1|1|0||false" {
+		t.Fatalf("rejected audio job not dead: %q", snap)
+	}
+	// Retry after the terminal failure must be admitted (fresh key) and publish.
+	f.speech.fn = func(context.Context) (provider.SpeechResult, error) { return speechSuccessResult(), nil }
+	good := f.submitAudio(t, script.Resource.ID)
+	if good.Job.ID == bad.Job.ID {
+		t.Fatal("retry reused the dead job instead of a fresh intake")
+	}
+	if report, err := f.runOne(t); err != nil || report.Kind != KindAudio || report.Outcome != "published" {
+		t.Fatalf("audio retry did not publish: %+v %v", report, err)
+	}
+	if out, err := f.svc.ReadPublishedAudio(context.Background(), f.workspace, script.Resource.ID); err != nil || string(out.Audio) != "fixture-audio-bytes" {
+		t.Fatalf("retry published audio read mismatch: %+v %v", out, err)
+	}
+	if f.audioCalls != 2 {
+		t.Fatalf("expected two speech attempts (one rejected, one published), got %d", f.audioCalls)
+	}
+}
+
+// Regression (review finding 1): a second audio intake while the first attempt
+// is still pending is refused (no second paid dispatch); after publication the
+// intake is refused as already-published.
+func TestAudioPendingGuard(t *testing.T) {
+	f := newOpsFixture(t, time.Minute)
+	script := f.submitScript(t)
+	if report, err := f.runOne(t); err != nil || report.Outcome != "published" {
+		t.Fatalf("script stage did not publish: %+v %v", report, err)
+	}
+	first := f.submitAudio(t, script.Resource.ID)
+	if _, err := f.svc.SubmitAudio(context.Background(), AudioRequest{
+		Workspace: f.workspace, ResourceID: script.Resource.ID, Model: "m", Voice: "v",
+		PromptTokens: 32, MaxCompletionTokens: 64, Deadline: time.Now().UTC().Add(time.Hour),
+	}); !errors.Is(err, ErrUnavailable) {
+		t.Fatal("second intake admitted while the first audio job is pending")
+	}
+	if report, err := f.runOne(t); err != nil || report.Outcome != "published" || report.JobID != first.Job.ID {
+		t.Fatalf("first audio job did not publish: %+v %v", report, err)
+	}
+	if _, err := f.svc.SubmitAudio(context.Background(), AudioRequest{
+		Workspace: f.workspace, ResourceID: script.Resource.ID, Model: "m", Voice: "v",
+		PromptTokens: 32, MaxCompletionTokens: 64, Deadline: time.Now().UTC().Add(time.Hour),
+	}); !errors.Is(err, ErrUnavailable) {
+		t.Fatal("intake admitted after audio publication")
+	}
+	if f.audioCalls != 1 {
+		t.Fatalf("pending guard allowed a second paid dispatch: %d", f.audioCalls)
+	}
+}
+
+// Regression (review finding 2): a source at the documented maximum enqueues and
+// publishes (the payload bound covers the base64-expanded canonical request); an
+// oversized source is refused at intake before any resource row is inserted.
+func TestScriptSourceBounds(t *testing.T) {
+	f := newOpsFixture(t, time.Minute)
+	if _, err := f.svc.SubmitScript(context.Background(), ScriptRequest{
+		Workspace: f.workspace, Title: "oversized", Model: "m", Source: strings.Repeat("x", provider.MaxSourceBytes+1),
+		MaxTokens: 64, PromptTokens: 16, Deadline: time.Now().UTC().Add(time.Hour),
+	}); !errors.Is(err, ErrInvalid) {
+		t.Fatal("oversized source admitted at intake")
+	}
+	var rows int
+	if err := f.db.QueryRow(`SELECT count(*) FROM public.app_briefing_resources`).Scan(&rows); err != nil || rows != 0 {
+		t.Fatalf("oversized intake orphaned a resource row: rows=%d err=%v", rows, err)
+	}
+	sub, err := f.svc.SubmitScript(context.Background(), ScriptRequest{
+		Workspace: f.workspace, Title: "maximal", Model: "m", Source: strings.Repeat("x", provider.MaxSourceBytes),
+		MaxTokens: 64, PromptTokens: 16, Deadline: time.Now().UTC().Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatalf("maximum-size source refused at intake/enqueue: %v", err)
+	}
+	if report, err := f.runOne(t); err != nil || report.Outcome != "published" || report.JobID != sub.Job.ID {
+		t.Fatalf("maximum-size source journey did not publish: %+v %v", report, err)
 	}
 }
 

@@ -28,8 +28,8 @@ func TestAdmitRefusesInvalidEstimates(t *testing.T) {
 		{PromptTokens: 10, MaxCompletionTokens: 0, Price: testPrice()},
 		{PromptTokens: -1, MaxCompletionTokens: 10, Price: testPrice()},
 		{PromptTokens: 10, MaxCompletionTokens: 10, Price: Price{PromptMicroUSDPerMillion: -1}},
-		{PromptTokens: 10, MaxCompletionTokens: 10, Price: Price{CompletionMicroUSDPerMillion: maxPriceMicroUSD + 1}},
-		{PromptTokens: maxAdmissionTokens + 1, MaxCompletionTokens: 10, Price: testPrice()},
+		{PromptTokens: 10, MaxCompletionTokens: 10, Price: Price{CompletionMicroUSDPerMillion: MaxPriceMicroUSD + 1}},
+		{PromptTokens: MaxAdmissionTokens + 1, MaxCompletionTokens: 10, Price: testPrice()},
 	}
 	for i, a := range bad {
 		if _, err := l.Admit(a); err == nil {

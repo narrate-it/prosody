@@ -518,7 +518,10 @@ func (s *Service) publishContent(ctx context.Context, tx *sql.Tx, job jobs.Job, 
 		return publicationtx.StageReadyReceiptV1{}, err
 	}
 	n, err := result.RowsAffected()
-	if err != nil || n != 1 {
+	if err != nil {
+		return publicationtx.StageReadyReceiptV1{}, err
+	}
+	if n != 1 {
 		return publicationtx.StageReadyReceiptV1{}, ErrUnavailable
 	}
 	target.Version++

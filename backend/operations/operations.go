@@ -233,7 +233,9 @@ func New(cfg Config) (*Service, error) {
 			r, terr := s.speech.Synthesize(ctx, key, req.speech(), req.admission())
 			return paidDispatch{
 				outcome: r.Outcome, chargedMicroUSD: r.ChargedMicroUSD, chargeBasis: r.ChargeBasis,
-				usable:   len(r.Audio) > 0,
+				// The lane requests response_format=mp3 and serves audio/mpeg;
+				// a non-MPEG audio response is unusable, never served mislabeled.
+				usable:   len(r.Audio) > 0 && strings.HasPrefix(r.ContentType, "audio/mpeg"),
 				artifact: r.Audio,
 				manifest: provider.Manifest{
 					Kind: provider.KindAudio, Model: req.Model,

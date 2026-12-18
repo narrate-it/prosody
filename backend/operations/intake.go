@@ -91,8 +91,10 @@ type AudioIntent struct {
 
 func (a AudioIntent) valid() bool {
 	return a.Model != "" && utf8.ValidString(a.Model) && a.Voice != "" && utf8.ValidString(a.Voice) &&
-		a.PromptTokens >= 1 && a.MaxCompletionTokens >= 1 &&
-		a.PromptPriceMicroUSDPerMillion >= 0 && a.CompletionPriceMicroUSDPerMillion >= 0
+		a.PromptTokens >= 1 && a.PromptTokens <= provider.MaxAdmissionTokens &&
+		a.MaxCompletionTokens >= 1 && a.MaxCompletionTokens <= provider.MaxAdmissionTokens &&
+		a.PromptPriceMicroUSDPerMillion >= 0 && a.PromptPriceMicroUSDPerMillion <= provider.MaxPriceMicroUSD &&
+		a.CompletionPriceMicroUSDPerMillion >= 0 && a.CompletionPriceMicroUSDPerMillion <= provider.MaxPriceMicroUSD
 }
 
 // audioRequest is the canonical audio paid-dispatch request body. Its
@@ -182,9 +184,12 @@ type Submission struct {
 func (s *Service) SubmitScript(ctx context.Context, req ScriptRequest) (Submission, error) {
 	if ctx == nil || req.Workspace == uuid.Nil || req.Title == "" || len(req.Title) > 512 || !utf8.ValidString(req.Title) ||
 		req.Model == "" || req.Source == "" || !utf8.ValidString(req.Model) || !utf8.ValidString(req.Source) || !utf8.ValidString(req.Instructions) ||
-		req.MaxTokens < 1 || req.MaxTokens > provider.MaxRewriteCompletionTokens || req.PromptTokens < 1 ||
-		req.Price.PromptMicroUSDPerMillion < 0 || req.Price.CompletionMicroUSDPerMillion < 0 || req.Deadline.IsZero() ||
-		(req.Audio != nil && !req.Audio.valid()) {
+		len(req.Source) > provider.MaxSourceBytes || len(req.Instructions) > provider.MaxInstructionsBytes ||
+		req.MaxTokens < 1 || req.MaxTokens > provider.MaxRewriteCompletionTokens ||
+		req.PromptTokens < 1 || req.PromptTokens > provider.MaxAdmissionTokens ||
+		req.Price.PromptMicroUSDPerMillion < 0 || req.Price.PromptMicroUSDPerMillion > provider.MaxPriceMicroUSD ||
+		req.Price.CompletionMicroUSDPerMillion < 0 || req.Price.CompletionMicroUSDPerMillion > provider.MaxPriceMicroUSD ||
+		req.Deadline.IsZero() || (req.Audio != nil && !req.Audio.valid()) {
 		return Submission{}, ErrInvalid
 	}
 	canonical, err := json.Marshal(paidRequest{
@@ -256,75 +261,110 @@ type AudioRequest struct {
 // SubmitAudio validates the intake against the CURRENT published script row
 // and enqueues one external-effect audio job fenced at the observed version.
 // It refuses unless the script publication is already visible (known COMMIT),
-// the row is tombstone-free and no audio publication exists yet. The canonical
+// the row is tombstone-free, no audio publication exists yet, and no prior audio
+// job for the resource is still pending (queued/leased/unknown). The canonical
 // request binds the exact verified script bytes, so a later script mutation
 // cannot silently change what was dispatched under the journaled identity.
+//
+// The default idempotency key is FRESH per intake attempt: a stable per-resource
+// key would either conflict on the deadline-bearing request hash or return a
+// prior DEAD job forever, blocking retry after a terminal failure. The row lock
+// plus the pending-job guard (one borrowed transaction) serializes concurrent
+// intakes so a fresh key cannot race a still-pending attempt into a second paid
+// dispatch; a terminal (dead) prior attempt leaves no pending job, so retry is
+// admitted under a new original identity. A caller-supplied IdempotencyKey still
+// deduplicates an identical retry through the repository's request-hash check.
 func (s *Service) SubmitAudio(ctx context.Context, req AudioRequest) (Submission, error) {
 	if ctx == nil || req.Workspace == uuid.Nil || req.ResourceID == uuid.Nil ||
 		req.Model == "" || !utf8.ValidString(req.Model) || req.Voice == "" || !utf8.ValidString(req.Voice) ||
-		req.PromptTokens < 1 || req.MaxCompletionTokens < 1 ||
-		req.Price.PromptMicroUSDPerMillion < 0 || req.Price.CompletionMicroUSDPerMillion < 0 || req.Deadline.IsZero() {
+		req.PromptTokens < 1 || req.PromptTokens > provider.MaxAdmissionTokens ||
+		req.MaxCompletionTokens < 1 || req.MaxCompletionTokens > provider.MaxAdmissionTokens ||
+		req.Price.PromptMicroUSDPerMillion < 0 || req.Price.PromptMicroUSDPerMillion > provider.MaxPriceMicroUSD ||
+		req.Price.CompletionMicroUSDPerMillion < 0 || req.Price.CompletionMicroUSDPerMillion > provider.MaxPriceMicroUSD ||
+		req.Deadline.IsZero() {
 		return Submission{}, ErrInvalid
 	}
-	var target publicationtx.TargetV1
-	var tombstone, published, audioPublished sql.NullTime
-	var script sql.NullString
-	err := s.db.QueryRowContext(ctx, `SELECT incarnation, version, tombstoned_at, published_at, audio_published_at, script_sha256
-	 FROM public.app_briefing_resources WHERE id=$1 AND workspace_id=$2`, req.ResourceID, req.Workspace).
-		Scan(&target.Incarnation, &target.Version, &tombstone, &published, &audioPublished, &script)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Submission{}, ErrUnpublished
-	}
+	var out Submission
+	err := borrow(ctx, s.db, func(tx *sql.Tx) error {
+		var target publicationtx.TargetV1
+		var tombstone, published, audioPublished sql.NullTime
+		var script sql.NullString
+		err := tx.QueryRowContext(ctx, `SELECT incarnation, version, tombstoned_at, published_at, audio_published_at, script_sha256
+		 FROM public.app_briefing_resources WHERE id=$1 AND workspace_id=$2 FOR UPDATE`, req.ResourceID, req.Workspace).
+			Scan(&target.Incarnation, &target.Version, &tombstone, &published, &audioPublished, &script)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrUnpublished
+		}
+		if err != nil {
+			return err
+		}
+		if tombstone.Valid || !published.Valid || !finiteMicro(published.Time) || !script.Valid || script.String == "" {
+			return ErrUnpublished
+		}
+		if audioPublished.Valid {
+			return ErrUnavailable
+		}
+		var pending int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM public.amos_jobs
+		 WHERE kind=$1 AND installation_id=$2 AND application_id=$3
+		 AND payload->>'resource_id'=$4 AND status IN ('queued','leased','unknown')`,
+			KindAudio, s.install, s.app, req.ResourceID.String()).Scan(&pending); err != nil {
+			return err
+		}
+		if pending > 0 {
+			return ErrUnavailable
+		}
+		data, _, err := s.artifacts.Get(ctx, provider.KindScript, script.String)
+		if err != nil {
+			return ErrUnpublished
+		}
+		if len(data) > provider.MaxSpeechTextBytes {
+			return ErrInvalid
+		}
+		target.ID, target.Workspace = req.ResourceID, req.Workspace
+		price := req.Price
+		canonical, err := json.Marshal(audioRequest{
+			Model: req.Model, Voice: req.Voice, Text: string(data),
+			PromptTokens: req.PromptTokens, MaxCompletionTokens: req.MaxCompletionTokens,
+			PromptPriceMicroUSDPerMillion:     price.PromptMicroUSDPerMillion,
+			CompletionPriceMicroUSDPerMillion: price.CompletionMicroUSDPerMillion,
+		})
+		if err != nil {
+			return ErrInvalid
+		}
+		digest, err := s.plan.audioDecl.DigestRequestV1(canonical)
+		if err != nil {
+			return ErrInvalid
+		}
+		payload, err := json.Marshal(paidPayload{
+			ResourceID: target.ID, WorkspaceID: target.Workspace, Incarnation: target.Incarnation,
+			Version: target.Version, Request: canonical,
+		})
+		if err != nil {
+			return ErrInvalid
+		}
+		key := req.IdempotencyKey
+		if key == "" {
+			fresh, err := uuid.NewV7()
+			if err != nil {
+				return ErrUnavailable
+			}
+			key = fresh.String()
+		}
+		job, err := s.store.EnqueueTx(ctx, tx, jobs.Intent{
+			InstallationID: s.install, ApplicationID: s.app, Key: key, Kind: KindAudio,
+			Payload: payload, ExternalEffect: true, Deadline: req.Deadline,
+		})
+		if err != nil {
+			return err
+		}
+		out = Submission{Job: job, Resource: target, RequestBytes: canonical, RequestSHA: digest}
+		return nil
+	})
 	if err != nil {
 		return Submission{}, err
 	}
-	if tombstone.Valid || !published.Valid || !finiteMicro(published.Time) || !script.Valid || script.String == "" {
-		return Submission{}, ErrUnpublished
-	}
-	if audioPublished.Valid {
-		return Submission{}, ErrUnavailable
-	}
-	data, _, err := s.artifacts.Get(ctx, provider.KindScript, script.String)
-	if err != nil {
-		return Submission{}, ErrUnpublished
-	}
-	if len(data) > provider.MaxSpeechTextBytes {
-		return Submission{}, ErrInvalid
-	}
-	target.ID, target.Workspace = req.ResourceID, req.Workspace
-	price := req.Price
-	canonical, err := json.Marshal(audioRequest{
-		Model: req.Model, Voice: req.Voice, Text: string(data),
-		PromptTokens: req.PromptTokens, MaxCompletionTokens: req.MaxCompletionTokens,
-		PromptPriceMicroUSDPerMillion:     price.PromptMicroUSDPerMillion,
-		CompletionPriceMicroUSDPerMillion: price.CompletionMicroUSDPerMillion,
-	})
-	if err != nil {
-		return Submission{}, ErrInvalid
-	}
-	digest, err := s.plan.audioDecl.DigestRequestV1(canonical)
-	if err != nil {
-		return Submission{}, ErrInvalid
-	}
-	payload, err := json.Marshal(paidPayload{
-		ResourceID: target.ID, WorkspaceID: target.Workspace, Incarnation: target.Incarnation,
-		Version: target.Version, Request: canonical,
-	})
-	if err != nil {
-		return Submission{}, ErrInvalid
-	}
-	key := req.IdempotencyKey
-	if key == "" {
-		key = target.ID.String() + ":audio"
-	}
-	job, err := s.store.Enqueue(ctx, jobs.Intent{
-		InstallationID: s.install, ApplicationID: s.app, Key: key, Kind: KindAudio,
-		Payload: payload, ExternalEffect: true, Deadline: req.Deadline,
-	})
-	if err != nil {
-		return Submission{}, err
-	}
-	return Submission{Job: job, Resource: target, RequestBytes: canonical, RequestSHA: digest}, nil
+	return out, nil
 }
 
 // PlanRequest is one submit intake for the local checkpoint-family plan stage.

@@ -66,8 +66,8 @@ func TestRewriteRefusesInvalidRequestsBeforeTransport(t *testing.T) {
 		{Model: "m", Source: "s", MaxTokens: MaxRewriteCompletionTokens + 1},
 		{Model: "m", Source: string([]byte{0xff}), MaxTokens: 1},
 		{Model: "m", Instructions: string([]byte{0xff}), Source: "s", MaxTokens: 1},
-		{Model: "m", Source: strings.Repeat("x", maxSourceBytes+1), MaxTokens: 1},
-		{Model: "m", Instructions: strings.Repeat("x", maxInstructionsBytes+1), Source: "s", MaxTokens: 1},
+		{Model: "m", Source: strings.Repeat("x", MaxSourceBytes+1), MaxTokens: 1},
+		{Model: "m", Instructions: strings.Repeat("x", MaxInstructionsBytes+1), Source: "s", MaxTokens: 1},
 	}
 	for i, r := range bad {
 		out, err := c.Rewrite(context.Background(), fixtureKey, r)

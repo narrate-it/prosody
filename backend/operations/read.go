@@ -109,7 +109,7 @@ func (s *Service) ReadPublishedAudio(ctx context.Context, workspace, resourceID 
 	if err != nil {
 		return PublishedAudio{}, err
 	}
-	if tombstone.Valid || !published.Valid || !audioPublished.Valid || !finiteMicro(audioPublished.Time) || !audio.Valid || audio.String == "" {
+	if tombstone.Valid || !published.Valid || !finiteMicro(published.Time) || !audioPublished.Valid || !finiteMicro(audioPublished.Time) || !audio.Valid || audio.String == "" {
 		return PublishedAudio{}, ErrUnpublished
 	}
 	out.PublishedAt = audioPublished.Time.UTC()

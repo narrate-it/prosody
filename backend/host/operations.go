@@ -74,6 +74,9 @@ func loadOpsConfig(root string) (*opsConfig, error) {
 	if err := dec.Decode(&cfg); err != nil {
 		return nil, fmt.Errorf("ops.json: %w", err)
 	}
+	if dec.More() {
+		return nil, errors.New("ops.json: trailing data after the configuration document")
+	}
 	if cfg.BudgetTokens <= 0 || cfg.BudgetCostMicroUSD <= 0 || cfg.NativeRole == "" || cfg.AppRole == "" ||
 		cfg.WorkerOwner == "" || cfg.OpenRouterKeyFile == "" || cfg.ArtifactsDir == "" {
 		return nil, errors.New("ops.json: budget, roles, owner, key file and artifacts dir are required")
@@ -83,6 +86,12 @@ func loadOpsConfig(root string) (*opsConfig, error) {
 	}
 	if cfg.LeaseSeconds <= 0 {
 		cfg.LeaseSeconds = 180
+	}
+	// The store's MaxLease is 5 minutes; a larger configured lease would make
+	// every Claim fail ErrInvalidConfig at runtime (a stalled pipeline). Refuse
+	// at startup instead.
+	if cfg.LeaseSeconds > 300 {
+		return nil, errors.New("ops.json: leaseSeconds must not exceed the 300s store MaxLease")
 	}
 	if cfg.ContinuationDelayMillis <= 0 {
 		cfg.ContinuationDelayMillis = 1000
@@ -119,8 +128,16 @@ func openOperations(inst installation, roles rolesFile, ca []byte, cfg *opsConfi
 
 	store, err := sqlstore.New(db, sqlstore.Config{
 		// Claim ONLY the application lanes; the AMOS host worker owns delivery.Kind.
-		ClaimKinds:                []string{operations.KindScript, operations.KindAudio, operations.KindPlan},
-		MaxPayloadBytes:           64 << 10,
+		// ClaimScopes is deliberately empty: it filters on billing-endpoint fields
+		// embedded in job payloads, which these app lanes do not carry. Kind-only
+		// claiming is correct for this single-installation host; the principal
+		// install/app/env check on every route fences foreign callers.
+		ClaimKinds: []string{operations.KindScript, operations.KindAudio, operations.KindPlan},
+		// Cover the documented intake maxima: a script canonical request carries
+		// source (<=200KB) + instructions (<=16KB) base64-expanded (~288KB); audio
+		// carries script text (<=64KB) base64-expanded (~85KB). 1MiB is the store
+		// hard max and admits both with headroom (intake also caps sizes).
+		MaxPayloadBytes:           1 << 20,
 		MaxAttempts:               cfg.MaxAttempts,
 		MaxReconciliationAttempts: cfg.MaxReconciliationAttempts,
 		MaxLease:                  5 * time.Minute,

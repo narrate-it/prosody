@@ -102,3 +102,22 @@ The personal workspace is resolved with a plain SELECT (runtime role holds
 SELECT on `workspaces`/`identity_persons`); this is application-owned scoping,
 not a native current-workspace authority assertion. On-device playback
 acceptance remains a separate gate.
+
+Operating notes / disclosed limits:
+
+- **Budget caps are per-process.** The provider ledger is in-memory and does not
+  survive restarts; `budgetTokens`/`budgetCostMicroUSD` bound cumulative spend
+  for one host process lifetime, and a restart resets them. They are a runtime
+  safety ceiling, not a durable monthly invoice. Durable charge evidence lives in
+  `app_paid_attempts` (per-attempt `charged_micro_usd`/`charge_basis`); reconcile
+  monthly spend from that journal against the ≤ $50/month operating budget.
+- **Audio chaining is best-effort after the script COMMIT.** A declared audio
+  intent is submitted right after the script publication's known COMMIT; a crash
+  in that window or a transient intake error leaves the script published and the
+  intent not auto-retried (fail-visible, stderr). The manual audio intake
+  (`POST /api/briefings/audio/submit`) remains available and is admitted again
+  after a terminal audio failure (fresh idempotency key + pending-job guard).
+- **Audio intake concurrency.** The default audio idempotency key is fresh per
+  intake; a row lock + pending-job guard in one transaction serializes concurrent
+  intakes so a still-pending attempt is never raced into a second paid dispatch.
+  Retry after a terminal (dead) attempt is admitted under a new original identity.

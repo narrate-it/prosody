@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -223,9 +224,16 @@ func TestSubmitValidationRefusesBeforeSQL(t *testing.T) {
 		"zero-tokens":   func(r *ScriptRequest) { r.MaxTokens = 0 },
 		"huge-tokens":   func(r *ScriptRequest) { r.MaxTokens = provider.MaxRewriteCompletionTokens + 1 },
 		"zero-prompt":   func(r *ScriptRequest) { r.PromptTokens = 0 },
+		"huge-prompt":   func(r *ScriptRequest) { r.PromptTokens = provider.MaxAdmissionTokens + 1 },
 		"neg-price":     func(r *ScriptRequest) { r.Price.PromptMicroUSDPerMillion = -1 },
+		"huge-price":    func(r *ScriptRequest) { r.Price.CompletionMicroUSDPerMillion = provider.MaxPriceMicroUSD + 1 },
+		"huge-source":   func(r *ScriptRequest) { r.Source = strings.Repeat("x", provider.MaxSourceBytes+1) },
+		"huge-instr":    func(r *ScriptRequest) { r.Instructions = strings.Repeat("x", provider.MaxInstructionsBytes+1) },
 		"zero-deadline": func(r *ScriptRequest) { r.Deadline = time.Time{} },
 		"bad-utf8":      func(r *ScriptRequest) { r.Source = "\xff" },
+		"bad-audio": func(r *ScriptRequest) {
+			r.Audio = &AudioIntent{Model: "m", Voice: "v", PromptTokens: 0, MaxCompletionTokens: 64}
+		},
 	}
 	for name, mutate := range mutations {
 		t.Run(name, func(t *testing.T) {
@@ -240,6 +248,31 @@ func TestSubmitValidationRefusesBeforeSQL(t *testing.T) {
 		if _, err := svc.SubmitPlan(context.Background(), PlanRequest{Workspace: good.Workspace, Body: body, Deadline: good.Deadline}); !errors.Is(err, ErrInvalid) {
 			t.Fatal("invalid plan intake admitted before SQL")
 		}
+	}
+	// Audio intake bounds are refused before SQL (review finding 4).
+	goodAudio := AudioRequest{
+		Workspace: good.Workspace, ResourceID: uuid.Must(uuid.NewV7()), Model: "m", Voice: "v",
+		PromptTokens: 32, MaxCompletionTokens: 64, Deadline: time.Now().Add(time.Hour),
+	}
+	audioMutations := map[string]func(*AudioRequest){
+		"nil-workspace": func(r *AudioRequest) { r.Workspace = uuid.Nil },
+		"nil-resource":  func(r *AudioRequest) { r.ResourceID = uuid.Nil },
+		"empty-model":   func(r *AudioRequest) { r.Model = "" },
+		"empty-voice":   func(r *AudioRequest) { r.Voice = "" },
+		"zero-prompt":   func(r *AudioRequest) { r.PromptTokens = 0 },
+		"huge-prompt":   func(r *AudioRequest) { r.PromptTokens = provider.MaxAdmissionTokens + 1 },
+		"huge-compl":    func(r *AudioRequest) { r.MaxCompletionTokens = provider.MaxAdmissionTokens + 1 },
+		"huge-price":    func(r *AudioRequest) { r.Price.PromptMicroUSDPerMillion = provider.MaxPriceMicroUSD + 1 },
+		"zero-deadline": func(r *AudioRequest) { r.Deadline = time.Time{} },
+	}
+	for name, mutate := range audioMutations {
+		t.Run("audio-"+name, func(t *testing.T) {
+			req := goodAudio
+			mutate(&req)
+			if _, err := svc.SubmitAudio(context.Background(), req); !errors.Is(err, ErrInvalid) {
+				t.Fatal("invalid audio intake admitted before SQL")
+			}
+		})
 	}
 }
 
