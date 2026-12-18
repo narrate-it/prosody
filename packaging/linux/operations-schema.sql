@@ -52,4 +52,6 @@ CREATE TABLE IF NOT EXISTS public.app_stage_checkpoints (
 	 sample_at TIMESTAMPTZ NOT NULL,
 	 recorded_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
 	);
-GRANT SELECT, INSERT, UPDATE ON public.app_briefing_resources, public.app_paid_attempts, public.app_stage_checkpoints TO prosody_runtime;
+GRANT SELECT, INSERT, UPDATE ON public.app_briefing_resources, public.app_paid_attempts, public.app_stage_checkpoints TO prosody_operations;
+GRANT SELECT, INSERT, UPDATE ON public.amos_jobs TO prosody_operations;
+GRANT SELECT ON public.workspaces, public.identity_persons TO prosody_operations;

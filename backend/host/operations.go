@@ -41,6 +41,7 @@ type opsConfig struct {
 	ContinuationDelayMillis   int    `json:"continuationDelayMilliseconds"`
 	NativeRole                string `json:"nativeRole"`
 	AppRole                   string `json:"appRole"`
+	OperationsRole            string `json:"operationsRole"`
 	WorkerOwner               string `json:"workerOwner"`
 	OpenRouterKeyFile         string `json:"openRouterKeyFile"`
 	ArtifactsDir              string `json:"artifactsDir"`
@@ -79,7 +80,7 @@ func loadOpsConfig(root string) (*opsConfig, error) {
 		return nil, errors.New("ops.json: trailing data after the configuration document")
 	}
 	if cfg.BudgetTokens <= 0 || cfg.BudgetCostMicroUSD <= 0 || cfg.NativeRole == "" || cfg.AppRole == "" ||
-		cfg.WorkerOwner == "" || cfg.OpenRouterKeyFile == "" || cfg.ArtifactsDir == "" {
+		cfg.OperationsRole == "" || cfg.WorkerOwner == "" || cfg.OpenRouterKeyFile == "" || cfg.ArtifactsDir == "" {
 		return nil, errors.New("ops.json: budget, roles, owner, key file and artifacts dir are required")
 	}
 	if cfg.PollIntervalMilliseconds <= 0 {
@@ -111,15 +112,26 @@ func loadOpsConfig(root string) (*opsConfig, error) {
 // artifact store and the sole-worker service. It installs no schema and grants
 // no authority; the operator applies the app schema and grants separately.
 func openOperations(inst installation, roles rolesFile, ca []byte, cfg *opsConfig) (*operationsRuntime, error) {
+	// Operations use a DEDICATED database role, never the issuer runtime role:
+	// AMOS native readiness pins the runtime role's grant inventory exactly, so
+	// app-table grants on it would refuse host startup. The operations role holds
+	// only the app lanes' queue/app-table grants plus SELECT for workspace scoping.
+	if cfg.OperationsRole == inst.RuntimeRole {
+		return nil, errors.New("operations: operationsRole must differ from the issuer runtime role")
+	}
+	password, ok := roles.Roles[cfg.OperationsRole]
+	if !ok || password == "" {
+		return nil, fmt.Errorf("operations: no custody password for role %q", cfg.OperationsRole)
+	}
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(ca) {
 		return nil, errors.New("operations: database CA not admitted")
 	}
-	cc, err := pgx.ParseConfig(fmt.Sprintf("postgres://%s@%s:%d/%s", inst.RuntimeRole, roles.Host, roles.Port, inst.Database))
+	cc, err := pgx.ParseConfig(fmt.Sprintf("postgres://%s@%s:%d/%s", cfg.OperationsRole, roles.Host, roles.Port, inst.Database))
 	if err != nil {
 		return nil, err
 	}
-	cc.Password = roles.Roles[inst.RuntimeRole]
+	cc.Password = password
 	cc.TLSConfig = &tls.Config{RootCAs: pool, ServerName: roles.Host, MinVersion: tls.VersionTLS12}
 	db := stdlib.OpenDB(*cc)
 	db.SetMaxOpenConns(4)
@@ -209,7 +221,7 @@ func openOperations(inst installation, roles rolesFile, ca []byte, cfg *opsConfi
 }
 
 // personalWorkspace resolves the caller's active personal workspace with a
-// plain SELECT (the runtime role holds SELECT on workspaces/identity_persons).
+// plain SELECT (the operations role holds SELECT on workspaces/identity_persons).
 // This is application-owned scoping for app_briefing_resources, NOT a native
 // current-workspace authority assertion: the native session middleware already
 // authenticated the principal, and the app owns the meaning of workspace_id.
@@ -249,13 +261,16 @@ func writeOpsJSON(w http.ResponseWriter, status int, v any) {
 }
 
 // routes mounts the finite session-protected application operations surface.
+// The prefix is /briefings, NOT /api: AMOS reserves /api (and /oauth, /account,
+// /workspaces, /billing, /mcp, ...); a reserved root is rejected by
+// NewProduction. TestOperationsRoutesRegisterAgainstAMOSRouter guards this.
 func (rt *operationsRuntime) routes() []apphost.ProductionRoute {
 	return []apphost.ProductionRoute{
-		{Method: http.MethodGet, Pattern: "/api/briefings/session", RequireSession: true, Handler: http.HandlerFunc(rt.handleSession)},
-		{Method: http.MethodPost, Pattern: "/api/briefings/submit", RequireSession: true, Handler: http.HandlerFunc(rt.handleSubmit)},
-		{Method: http.MethodGet, Pattern: "/api/briefings/published", RequireSession: true, Handler: http.HandlerFunc(rt.handlePublished)},
-		{Method: http.MethodPost, Pattern: "/api/briefings/audio/submit", RequireSession: true, Handler: http.HandlerFunc(rt.handleAudioSubmit)},
-		{Method: http.MethodGet, Pattern: "/api/briefings/audio/published", RequireSession: true, Handler: http.HandlerFunc(rt.handleAudioPublished)},
+		{Method: http.MethodGet, Pattern: "/briefings/session", RequireSession: true, Handler: http.HandlerFunc(rt.handleSession)},
+		{Method: http.MethodPost, Pattern: "/briefings/submit", RequireSession: true, Handler: http.HandlerFunc(rt.handleSubmit)},
+		{Method: http.MethodGet, Pattern: "/briefings/published", RequireSession: true, Handler: http.HandlerFunc(rt.handlePublished)},
+		{Method: http.MethodPost, Pattern: "/briefings/audio/submit", RequireSession: true, Handler: http.HandlerFunc(rt.handleAudioSubmit)},
+		{Method: http.MethodGet, Pattern: "/briefings/audio/published", RequireSession: true, Handler: http.HandlerFunc(rt.handleAudioPublished)},
 	}
 }
 
