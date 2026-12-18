@@ -58,7 +58,7 @@ void main() {
       expect(request.headers['Origin'], 'https://api.prosody.example');
       expect(jsonDecode(request.body)['email'], 'person@example.test');
       return http.Response(
-        '{"accepted":true}',
+        '{"code":"identity.magic_link.accepted","message":"Request received.","request_id":"r"}',
         202,
         headers: {
           'set-cookie':
@@ -81,7 +81,7 @@ void main() {
       expect(body['confirm_different_device'], true);
       expect(request.headers['Origin'], 'https://api.prosody.example');
       return http.Response(
-        '{"authenticated":true,"csrf_token":"csrf"}',
+        '{"authenticated":true,"assurance":"aal1","csrf_token":"csrf"}',
         200,
         headers: {
           'set-cookie':
@@ -189,6 +189,37 @@ void main() {
     expect(s.signedIn, isFalse);
     expect(keychain.containsKey(s.binding), isFalse);
     expect(paths, contains('/signout'));
+    s.close();
+  });
+
+  test('signOut revokes with the confirm CSRF even without a cached context',
+      () async {
+    String? signoutCsrf;
+    final s = session(MockClient((request) async {
+      if (request.url.path == '/magic-link/confirm') {
+        return http.Response(
+          '{"authenticated":true,"csrf_token":"confirm-csrf"}',
+          200,
+          headers: {
+            'set-cookie':
+                '${BriefingsSession.sessionCookieName}=$cookieValue; Max-Age=43200',
+          },
+        );
+      }
+      if (request.url.path == '/signout') {
+        signoutCsrf = request.headers['X-CSRF-Token'];
+        return http.Response('', 204);
+      }
+      // /briefings/session is unavailable; no cached context is established.
+      return http.Response('{}', 503);
+    }));
+    await s.confirmLink(
+      'https://api.prosody.example/magic-link?challenge=$challenge&token=tok',
+    );
+    expect(s.cachedContext, isNull);
+    await s.signOut();
+    expect(signoutCsrf, 'confirm-csrf');
+    expect(s.signedIn, isFalse);
     s.close();
   });
 }

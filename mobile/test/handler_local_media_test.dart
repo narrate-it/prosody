@@ -180,4 +180,28 @@ void main() {
     expect(handler.isPlaying, isFalse);
     await handler.dispose().timeout(const Duration(seconds: 3));
   });
+
+  test('a manual pause during an interruption is not auto-resumed', () async {
+    final player = _RecordingAudio();
+    final handler = ProsodyPlayback(audioPlayer: player);
+    await handler
+        .replaceFeed([_localBriefing('/private/tmp/briefing.mp3')])
+        .timeout(const Duration(seconds: 3));
+    expect(handler.isPlaying, isTrue);
+    // Interruption begins (pauses active playback, arms resume)...
+    handler.handleInterruption(
+      AudioInterruptionEvent(true, AudioInterruptionType.pause),
+    );
+    await Future<void>.delayed(Duration.zero);
+    // ...but the person manually pauses during the interruption.
+    await handler.pause().timeout(const Duration(seconds: 3));
+    final playsBefore = player.plays;
+    handler.handleInterruption(
+      AudioInterruptionEvent(false, AudioInterruptionType.pause),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(player.plays, playsBefore);
+    expect(handler.isPlaying, isFalse);
+    await handler.dispose().timeout(const Duration(seconds: 3));
+  });
 }

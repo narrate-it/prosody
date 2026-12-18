@@ -21,7 +21,9 @@ LIVE session-protected briefing operations against `https://api.prosody.chat`:
   cookie + `X-CSRF-Token` + Origin and the exact bounded intake body (script
   rewrite + chained audio intent) using the reviewed catalog figures.
 - **Read** (`publishedScript` / `publishedAudioMeta`): `GET /briefings/published`
-  and `HEAD /briefings/audio/published`. A `404` is the server's uniform
+  and `GET /briefings/audio/published` (headers read, body cancelled). The audio
+  route is **GET-only** — a `HEAD` request is not routed (live-verified `404`), so
+  the meta read uses GET headers, not HEAD. A `404` is the server's uniform
   *unpublished* truth (shown as "Preparing…"), never a fabricated briefing.
 - **Listen** (`publishedAudio`): `GET /briefings/audio/published` streams the
   PRIVATE mp3 with the session credential, verifies the bytes against the served
@@ -70,9 +72,11 @@ pause stays paused. Existing visual/queue/decoder tests remain green.
   bootstrap journey and new hermetic coverage: models, cookie session
   (request/confirm/restore/sign-out/denial), operations API (exact body/headers,
   404 unpublished truth, SHA-256 verification + mismatch refusal, HEAD meta),
-  journal persistence/scoping/corruption refusal, local progress, local-media
-  playback + interruption resume, home widget (empty/ready/compose), and the
-  `BriefingsApp` magic-link journey (accepted/denied/config gating).
+  journal persistence/scoping/corruption refusal + published-update progress
+  preservation, local progress, local-media playback + interruption resume
+  (incl. manual-pause-during-interruption), home widget (empty/ready/compose/
+  refresh-after-listen no-clobber), and the `BriefingsApp` magic-link journey
+  (accepted/denied/config gating).
 - Live integration (`integration/briefingslive/qualify.py`, real provider,
   merged-main server): magic-link request `202`; credential session `200`;
   `GET /briefings/session` `200`; submit `202`; real OpenRouter script published

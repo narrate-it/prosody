@@ -101,19 +101,31 @@ class _BriefingsHomeState extends State<BriefingsHome> {
     final revision = _revision;
     setState(() => _refreshing = true);
     try {
+      // Source progress from the journal (the recorder may have written since
+      // the last in-memory snapshot) so a refresh never clobbers listening
+      // position. Only unpublished entries hit the network: an already-published
+      // script/audio is not re-read, bounding the refresh fan-out.
+      final persisted = await widget.journal.load(
+        context.workspaceId,
+        context.personId,
+      );
+      if (!mounted || revision != _revision) return;
+      final byId = {for (final e in persisted) e.resourceId: e};
       final updated = <BriefingEntry>[];
       for (final entry in _entries) {
-        var next = entry;
-        final script = await widget.api.publishedScript(entry.resourceId);
-        if (!mounted || revision != _revision) return;
-        if (script != null) {
-          _scripts[entry.resourceId] = script.script;
-          next = next.copyWith(
-            title: script.title,
-            scriptPublishedAt: script.publishedAt,
-          );
+        var next = byId[entry.resourceId] ?? entry;
+        if (!next.scriptReady) {
+          final script = await widget.api.publishedScript(entry.resourceId);
+          if (!mounted || revision != _revision) return;
+          if (script != null) {
+            _scripts[entry.resourceId] = script.script;
+            next = next.copyWith(
+              title: script.title,
+              scriptPublishedAt: script.publishedAt,
+            );
+          }
         }
-        if (entry.withAudio) {
+        if (next.withAudio && !next.audioReady) {
           final meta = await widget.api.publishedAudioMeta(entry.resourceId);
           if (!mounted || revision != _revision) return;
           if (meta != null) {
@@ -124,14 +136,13 @@ class _BriefingsHomeState extends State<BriefingsHome> {
             );
           }
         }
-        if (next != entry) {
-          await widget.journal.update(
-            context.workspaceId,
-            context.personId,
-            next,
-          );
-          if (!mounted || revision != _revision) return;
-        }
+        // Persist only the published fields; the journal keeps its own progress.
+        await widget.journal.updatePublished(
+          context.workspaceId,
+          context.personId,
+          next,
+        );
+        if (!mounted || revision != _revision) return;
         updated.add(next);
       }
       if (!mounted || revision != _revision) return;
@@ -218,7 +229,7 @@ class _BriefingsHomeState extends State<BriefingsHome> {
       );
       final context = _context;
       if (context != null) {
-        await widget.journal.update(
+        await widget.journal.updatePublished(
           context.workspaceId,
           context.personId,
           updated,
@@ -272,12 +283,30 @@ class _BriefingsHomeState extends State<BriefingsHome> {
         final cached = _playable[other.resourceId];
         if (cached != null) queue.add(cached);
       }
+      // Resume from the freshest persisted position (the recorder may have
+      // written since the in-memory snapshot).
+      final scope = _context;
+      var positionMs = entry.positionMs;
+      var completed = entry.completed;
+      if (scope != null) {
+        final persisted = await widget.journal.load(
+          scope.workspaceId,
+          scope.personId,
+        );
+        final current = persisted.firstWhere(
+          (e) => e.resourceId == entry.resourceId,
+          orElse: () => entry,
+        );
+        positionMs = current.positionMs;
+        completed = current.completed;
+      }
+      if (!mounted) return;
       final resume = Duration(
-        milliseconds: entry.positionMs.clamp(0, target.duration.inMilliseconds),
+        milliseconds: positionMs.clamp(0, target.duration.inMilliseconds),
       );
       await widget.playback.replaceFeed(
         queue,
-        initialPosition: entry.completed ? Duration.zero : resume,
+        initialPosition: completed ? Duration.zero : resume,
       );
       if (!mounted) return;
       await Navigator.of(context).push<void>(
@@ -285,6 +314,16 @@ class _BriefingsHomeState extends State<BriefingsHome> {
           builder: (_) => BriefingsPlayer(handler: widget.playback),
         ),
       );
+      // The player popped: reload journaled progress so the list reflects what
+      // the recorder persisted during playback.
+      if (!mounted || scope == null) return;
+      final refreshed = await widget.journal.load(
+        scope.workspaceId,
+        scope.personId,
+      );
+      if (!mounted) return;
+      setState(() => _entries = refreshed);
+      _rebuildCachedPlayable();
     } on BriefingsApiFailure catch (failure) {
       if (mounted) setState(() => _error = failure.message);
     } catch (_) {

@@ -106,12 +106,6 @@ void main() {
     }
   }
 
-  void portrait(WidgetTester tester) {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(390, 844);
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-  }
 
   testWidgets('default composition stays unavailable with no platform IO',
       (tester) async {
@@ -157,19 +151,27 @@ void main() {
       switch (request.url.path) {
         case '/magic-link':
           expect(request.headers['Origin'], origin);
-          return http.Response('{"accepted":true}', 202, headers: {
-            'set-cookie':
-                '__Host-amos_magic_01a28633-6a90-78b3-8cfe-ba9465f8dc65=flow; Max-Age=1800',
-          });
+          return http.Response(
+            '{"code":"identity.magic_link.accepted","message":"Request received.","request_id":"r"}',
+            202,
+            headers: {
+              'set-cookie':
+                  '__Host-amos_magic_01a28633-6a90-78b3-8cfe-ba9465f8dc65=flow; Max-Age=1800',
+            },
+          );
         case '/magic-link/confirm':
           final body = jsonDecode(request.body) as Map<String, dynamic>;
           expect(body['challenge_id'],
               '01a28633-6a90-78b3-8cfe-ba9465f8dc65');
           expect(body['token'], 'tok');
-          return http.Response('{"authenticated":true}', 200, headers: {
-            'set-cookie':
-                '${BriefingsSession.sessionCookieName}=$cookie; Max-Age=43200',
-          });
+          return http.Response(
+            '{"authenticated":true,"assurance":"aal1","csrf_token":"c"}',
+            200,
+            headers: {
+              'set-cookie':
+                  '${BriefingsSession.sessionCookieName}=$cookie; Max-Age=43200',
+            },
+          );
         case '/briefings/session':
           expect(
             request.headers['Cookie'],
@@ -203,7 +205,11 @@ void main() {
       await tester.tap(find.text('Continue'));
       await settle(tester);
       await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 200)),
+        () => Future<void>.delayed(const Duration(milliseconds: 300)),
+      );
+      await settle(tester);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 300)),
       );
       await settle(tester);
       expect(find.byType(BriefingsHome), findsOneWidget);
@@ -219,10 +225,14 @@ void main() {
       (tester) async {
     final transport = MockClient((request) async {
       if (request.url.path == '/magic-link') {
-        return http.Response('{"accepted":true}', 202, headers: {
-          'set-cookie':
-              '__Host-amos_magic_01a28633-6a90-78b3-8cfe-ba9465f8dc65=flow; Max-Age=1800',
-        });
+        return http.Response(
+          '{"code":"identity.magic_link.accepted","message":"Request received.","request_id":"r"}',
+          202,
+          headers: {
+            'set-cookie':
+                '__Host-amos_magic_01a28633-6a90-78b3-8cfe-ba9465f8dc65=flow; Max-Age=1800',
+          },
+        );
       }
       if (request.url.path == '/magic-link/confirm') {
         return http.Response('PRIVATE refusal', 401);

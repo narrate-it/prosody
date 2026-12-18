@@ -217,12 +217,14 @@ class BriefingsApi {
     );
   }
 
-  /// Cheaply observes whether audio is published (HEAD: headers only, no body).
+  /// Cheaply observes whether audio is published. The live route is GET-only
+  /// (a HEAD request is not routed and returns 404), so this issues a GET, reads
+  /// the artifact headers, and cancels the body WITHOUT downloading the mp3.
   /// Returns the artifact hash + published instant, or null when unpublished.
   Future<({String sha256, DateTime publishedAt, int bytes})?> publishedAudioMeta(
     String resourceId,
   ) async {
-    final response = await _head('/briefings/audio/published', resourceId);
+    final response = await _get('/briefings/audio/published', resourceId);
     if (response.statusCode == 404) {
       _discard(response);
       return null;
@@ -235,6 +237,7 @@ class BriefingsApi {
     final sha = response.headers['x-artifact-sha256'];
     final at = DateTime.tryParse(response.headers['x-published-at'] ?? '');
     final length = int.tryParse(response.headers['content-length'] ?? '');
+    // Cancel the body stream immediately; only the headers are needed here.
     _discard(response);
     if (sha == null || !RegExp(r'^[0-9a-f]{64}$').hasMatch(sha) || at == null) {
       throw const BriefingsApiFailure(0, 'The audio artifact was not bound.');
@@ -244,9 +247,6 @@ class BriefingsApi {
 
   Future<http.StreamedResponse> _get(String path, String resourceId) =>
       _read('GET', path, resourceId);
-
-  Future<http.StreamedResponse> _head(String path, String resourceId) =>
-      _read('HEAD', path, resourceId);
 
   Future<http.StreamedResponse> _read(
     String method,

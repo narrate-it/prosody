@@ -160,10 +160,13 @@ void main() {
     session.close();
   });
 
-  test('publishedAudioMeta reads HEAD headers without a body', () async {
+  test('publishedAudioMeta reads GET headers and cancels the body (route is GET-only)',
+      () async {
     final client = router((request) async {
-      expect(request.method, 'HEAD');
-      return http.Response('', 200, headers: {
+      // The live route does not serve HEAD; the app uses GET + header read.
+      expect(request.method, 'GET');
+      expect(request.url.path, '/briefings/audio/published');
+      return http.Response('mp3-body-bytes', 200, headers: {
         'content-type': 'audio/mpeg',
         'x-artifact-sha256': 'c' * 64,
         'x-published-at': '2026-12-18T02:39:00Z',

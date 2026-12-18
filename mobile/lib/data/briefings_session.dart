@@ -63,6 +63,7 @@ class BriefingsSession {
   String? _cookie;
   DateTime? _expires;
   BriefingsContext? _context;
+  String? _csrf;
   String? _flowCookie;
   String? _flowChallenge;
   DateTime? _flowExpires;
@@ -189,7 +190,9 @@ class BriefingsSession {
       });
     }
     final setCookie = response.headers['set-cookie'];
-    final body = await _json(response);
+    // Drain the bounded acknowledgement body; admission is proven by the 202
+    // status plus the flow cookie, not by any body field.
+    await _json(response);
     // The challenge id is embedded in the flow cookie name.
     final flowName = RegExp(_flowCookiePrefix + r'([0-9a-f-]{36})')
         .firstMatch(setCookie ?? '');
@@ -203,10 +206,6 @@ class BriefingsSession {
     _flowCookie = value;
     final maxAge = _maxAge(setCookie, '$_flowCookiePrefix$_flowChallenge') ?? 1800;
     _flowExpires = _now().add(Duration(seconds: maxAge));
-    // The 202 body is an accepted acknowledgement; it carries no credential.
-    if (body.isNotEmpty && body['accepted'] == false) {
-      throw const BriefingsSessionFailure('Sign-in link was not admitted.');
-    }
   }
 
   /// Confirms an emailed magic link pasted into the app. The link must target
@@ -279,6 +278,10 @@ class BriefingsSession {
       _cookie = value;
       _expires = expires;
       _context = null;
+      // Retain the confirm CSRF so sign-out can revoke even if a later
+      // /briefings/session read is unavailable.
+      final csrf = body['csrf_token'];
+      _csrf = csrf is String && csrf.isNotEmpty ? csrf : null;
       _flowCookie = null;
       _flowChallenge = null;
       _flowExpires = null;
@@ -355,6 +358,7 @@ class BriefingsSession {
     }
     final value = BriefingsContext.fromJson(await _json(response));
     _context = value;
+    _csrf = value.csrf;
     return value;
   }
 
@@ -362,6 +366,7 @@ class BriefingsSession {
     _cookie = null;
     _expires = null;
     _context = null;
+    _csrf = null;
     await _bridge.invokeMethod<void>('delete', {'binding': binding});
   }
 
@@ -370,7 +375,7 @@ class BriefingsSession {
   /// signed in; the cookie still expires server side within its own lifetime.
   Future<void> signOut() async {
     final token = _cookie;
-    final csrf = _context?.csrf;
+    final csrf = _context?.csrf ?? _csrf;
     await _clear();
     _flowCookie = null;
     _flowChallenge = null;

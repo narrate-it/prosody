@@ -49,7 +49,7 @@ def curl(args):
     return subprocess.run(["curl", "-s", "--max-time", "90"] + args,
                           capture_output=True, text=True)
 
-def call(method, path, body=None, csrf=None, extra=None):
+def call(method, path, body=None, csrf=None, extra=None, retry=True):
     args = ["-X", method, "-b", JAR, "-c", JAR, "-D", "-",
             "-H", "Origin: " + BASE, "-H", "Accept: application/json",
             "-w", "\nPROSODY_CODE:%{http_code}"]
@@ -60,7 +60,7 @@ def call(method, path, body=None, csrf=None, extra=None):
     args += (extra or [])
     args.append(BASE + path)
     import re
-    for attempt in range(4):
+    for attempt in range(4 if retry else 1):
         r = curl(args)
         m = re.search(r"PROSODY_CODE:(\d+)\s*$", r.stdout)
         if m:
@@ -70,7 +70,8 @@ def call(method, path, body=None, csrf=None, extra=None):
             headers = parts[0] if parts else ""
             payload = parts[1] if len(parts) == 2 else ""
             return code, headers, payload
-        time.sleep(2)  # transient network failure; retry the read
+        if retry:
+            time.sleep(2)  # transient network failure; retry safe reads only
     return 0, "", ""
 
 def header(headers, name):
@@ -88,10 +89,21 @@ def main():
     ev["magic_link_request"] = {"status": code,
                                 "flow_cookie_set": "__Host-amos_magic_" in (header(hdr, "Set-Cookie") or "")}
     print("MAGIC_LINK_REQUEST", code, "flow_cookie", ev["magic_link_request"]["flow_cookie_set"])
-    assert code == 202, "magic-link request not admitted"
+    # 202 admits the request; 429 is the per-account hourly rate limit after a
+    # prior admitted request (admission already qualified). Both are truthful.
+    assert code in (202, 429), "magic-link request not admitted"
 
     # 2. Native session via credential sign-in (verified qualification account).
-    code, hdr, body = call("POST", "/auth", {"email": acct["email"], "password": acct["password"]})
+    # The password is passed via a private temp file, never in curl argv (ps).
+    import tempfile
+    with tempfile.NamedTemporaryFile("w", delete=False, suffix=".json") as tf:
+        json.dump({"email": acct["email"], "password": acct["password"]}, tf)
+        authfile = tf.name
+    os.chmod(authfile, 0o600)
+    try:
+        code, hdr, body = call("POST", "/auth", extra=["-H", "Content-Type: application/json", "-d", "@" + authfile], retry=True)
+    finally:
+        os.unlink(authfile)
     auth = json.loads(body) if body else {}
     ev["credential_signin"] = {"status": code, "authenticated": auth.get("authenticated")}
     print("AUTH", code, "authenticated", auth.get("authenticated"))
@@ -116,7 +128,7 @@ def main():
         **{k: v for k, v in CATALOG.items() if k != "audio"},
         "audio": CATALOG["audio"],
     }
-    code, hdr, body = call("POST", "/briefings/submit", submit, csrf=csrf)
+    code, hdr, body = call("POST", "/briefings/submit", submit, csrf=csrf, retry=False)
     sub = json.loads(body)
     ev["submit"] = {"status": code, "resource_id": sub.get("resource_id"), "job_id": sub.get("job_id")}
     print("SUBMIT", code, "resource", sub.get("resource_id"))
@@ -136,11 +148,11 @@ def main():
                     "text": script["script"], "manifest": script["manifest"]}
     print("SCRIPT_PUBLISHED version", script["version"], "text", script["script"][:160])
 
-    # 6. HEAD meta then GET the private mp3; verify hash; probe playable.
+    # 6. Probe HEAD (the live route is GET-only; HEAD is not routed -> 404), then
+    # GET the private mp3; verify hash; probe playable.
     code, hdr, _ = call("HEAD", "/briefings/audio/published?resource=" + resource)
-    ev["audio_head"] = {"status": code, "sha256": header(hdr, "X-Artifact-SHA256"),
-                        "content_type": header(hdr, "Content-Type"), "length": header(hdr, "Content-Length")}
-    print("AUDIO_HEAD", code, header(hdr, "X-Artifact-SHA256"))
+    ev["audio_head_probe"] = {"status": code, "note": "GET-only route; HEAD not served"}
+    print("AUDIO_HEAD_PROBE", code, "(GET-only route; HEAD not served)")
     mp3 = os.path.join(DIR, "briefing.mp3")
     audio_code = 0
     for _ in range(90):
@@ -166,6 +178,16 @@ def main():
                            capture_output=True, text=True)
     ev["audio"]["ffprobe"] = json.loads(probe.stdout) if probe.returncode == 0 else {"error": probe.stderr[:200]}
     print("FFPROBE", ev["audio"]["ffprobe"])
+    # Qualify the GET-meta path the app's refresh depends on (headers only, body
+    # discarded). The live route is GET-only, so the app reads GET headers and
+    # cancels the body rather than using HEAD.
+    mcode, mhdr, _ = call("GET", "/briefings/audio/published?resource=" + resource,
+                          extra=["-o", os.devnull])
+    ev["audio_get_meta"] = {"status": mcode, "sha256": header(mhdr, "X-Artifact-SHA256"),
+                            "content_type": header(mhdr, "Content-Type"),
+                            "length": header(mhdr, "Content-Length")}
+    print("AUDIO_GET_META", mcode, header(mhdr, "X-Artifact-SHA256"))
+    assert mcode == 200 and header(mhdr, "X-Artifact-SHA256") == declared, "GET-meta path failed"
 
     ev["finished"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     ev["result"] = "PASS"

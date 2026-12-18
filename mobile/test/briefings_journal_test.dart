@@ -50,6 +50,24 @@ void main() {
     expect(loaded.audioDurationMs, 8000);
   });
 
+  test('updatePublished preserves persisted listening progress', () async {
+    await journal.add(workspace, person, entry('a'));
+    await journal.saveProgress(workspace, person, 'a',
+        positionMs: 4200, completed: false);
+    // A refresh observes newly published state but must not clobber progress.
+    final published = entry('a').copyWith(
+      title: 'Renamed',
+      audioPublishedAt: DateTime.utc(2026, 12, 18, 2),
+      audioSha256: 'd' * 64,
+      audioDurationMs: 8000,
+    );
+    await journal.updatePublished(workspace, person, published);
+    final loaded = (await journal.load(workspace, person)).single;
+    expect(loaded.positionMs, 4200);
+    expect(loaded.playable, isTrue);
+    expect(loaded.title, 'Renamed');
+  });
+
   test('saveProgress persists local listening position', () async {
     await journal.add(workspace, person, entry('a'));
     await journal.saveProgress(workspace, person, 'a',

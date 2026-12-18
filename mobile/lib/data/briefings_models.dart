@@ -48,8 +48,11 @@ class SubmissionIntent {
     this.withAudio = true,
   });
 
-  /// Mirrors the server's bounded intake admission so a refusal is visible
-  /// before any network effect. The server remains the authority.
+  /// A client-side convenience guard so an obvious refusal is visible before any
+  /// network effect. These are approximate character bounds, NOT the server's
+  /// exact byte limits (title ≤ 512 B, source ≤ 200000 B, instructions ≤ 16000 B
+  /// plus a 256 KiB whole-body cap); the server remains the authority and may
+  /// refuse multi-byte text that passes here.
   String? validate() {
     if (title.trim().isEmpty || title.runes.length > 200) {
       return 'Give the briefing a short title (1–200 characters).';

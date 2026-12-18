@@ -10,6 +10,7 @@ abstract interface class BriefingsStore {
   Future<List<BriefingEntry>> load(String workspace, String person);
   Future<void> add(String workspace, String person, BriefingEntry entry);
   Future<void> update(String workspace, String person, BriefingEntry entry);
+  Future<void> updatePublished(String workspace, String person, BriefingEntry entry);
   Future<void> saveProgress(
     String workspace,
     String person,
@@ -109,6 +110,31 @@ class BriefingsJournal implements BriefingsStore {
     final index = entries.indexWhere((e) => e.resourceId == entry.resourceId);
     if (index < 0) return;
     entries[index] = entry;
+    await _write(workspace, person, entries);
+  }
+
+  /// Merges only the observed PUBLISHED fields onto the persisted record,
+  /// preserving the locally persisted listening position/completion. A refresh
+  /// must never clobber progress the recorder wrote since the last in-memory
+  /// snapshot.
+  @override
+  Future<void> updatePublished(
+    String workspace,
+    String person,
+    BriefingEntry entry,
+  ) async {
+    final entries = await load(workspace, person);
+    final index = entries.indexWhere((e) => e.resourceId == entry.resourceId);
+    if (index < 0) return;
+    final existing = entries[index];
+    entries[index] = existing.copyWith(
+      title: entry.title,
+      scriptPublishedAt: entry.scriptPublishedAt,
+      audioPublishedAt: entry.audioPublishedAt,
+      audioSha256: entry.audioSha256,
+      audioBytes: entry.audioBytes,
+      audioDurationMs: entry.audioDurationMs,
+    );
     await _write(workspace, person, entries);
   }
 

@@ -71,6 +71,21 @@ class _MemoryStore implements BriefingsStore {
     if (i >= 0) list[i] = e;
   }
   @override
+  Future<void> updatePublished(String w, String p, BriefingEntry e) async {
+    final list = _entries[_key(w, p)] ?? [];
+    final i = list.indexWhere((x) => x.resourceId == e.resourceId);
+    if (i >= 0) {
+      list[i] = list[i].copyWith(
+        title: e.title,
+        scriptPublishedAt: e.scriptPublishedAt,
+        audioPublishedAt: e.audioPublishedAt,
+        audioSha256: e.audioSha256,
+        audioBytes: e.audioBytes,
+        audioDurationMs: e.audioDurationMs,
+      );
+    }
+  }
+  @override
   Future<void> saveProgress(String w, String p, String id,
       {required int positionMs, required bool completed}) async {
     final list = _entries[_key(w, p)] ?? [];
@@ -296,6 +311,66 @@ void main() {
     expect(find.text('Preparing…'), findsOneWidget);
     final entries = await journal.load('w', 'p');
     expect(entries.single.resourceId, resource);
+    await playback.dispose();
+    api.close();
+    session.close();
+  });
+
+  testWidgets('refresh after listening preserves journaled progress (no clobber)',
+      (tester) async {
+    final sha = 'a' * 64;
+    journal.audioFile(sha).writeAsBytesSync(List.filled(64, 0));
+    await journal.add(
+      'w',
+      'p',
+      BriefingEntry(
+        resourceId: resource,
+        title: 'Morning brief',
+        submittedAt: DateTime.utc(2026, 12, 18),
+        scriptPublishedAt: DateTime.utc(2026, 12, 18, 2),
+        audioPublishedAt: DateTime.utc(2026, 12, 18, 2, 1),
+        audioSha256: sha,
+        audioBytes: 64,
+        audioDurationMs: 8000,
+      ),
+    );
+    final client = router((request) async {
+      if (request.url.path == '/briefings/published') {
+        return http.Response(
+          jsonEncode({
+            'resource_id': resource,
+            'title': 'Morning brief',
+            'script': 'Spoken text.',
+            'published_at': '2026-12-18T02:00:00Z',
+            'version': 5,
+            'manifest': {},
+          }),
+          200,
+        );
+      }
+      if (request.url.path == '/briefings/audio/published') {
+        return http.Response('', 200, headers: {
+          'content-type': 'audio/mpeg',
+          'x-artifact-sha256': sha,
+          'x-published-at': '2026-12-18T02:01:00Z',
+          'content-length': '64',
+        });
+      }
+      return http.Response('{}', 404);
+    });
+    final session = await signedIn(client);
+    final api = BriefingsApi(origin, session, client: client);
+    final playback = ProsodyPlayback(audioPlayer: _Audio());
+    await tester.pumpWidget(app(api, session, playback));
+    await settle(tester);
+    // Simulate the recorder persisting listening progress during playback.
+    await journal.saveProgress('w', 'p', resource,
+        positionMs: 4200, completed: false);
+    // A refresh must not clobber the persisted position.
+    await tester.tap(find.byTooltip('Refresh'));
+    await settle(tester);
+    final entry = (await journal.load('w', 'p')).single;
+    expect(entry.positionMs, 4200);
     await playback.dispose();
     api.close();
     session.close();

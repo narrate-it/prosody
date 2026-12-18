@@ -59,5 +59,17 @@
     }
   },
   "finished": "2026-12-18T03:43:07Z",
-  "result": "PASS"
+  "result": "PASS",
+  "audio_head_probe": {
+    "status": 404,
+    "note": "GET-only route; HEAD is not routed (live-verified). The app reads GET headers and cancels the body instead."
+  },
+  "audio_get_meta": {
+    "status": 200,
+    "sha256": "b33b32f7fecbc3463972f08d36be300f0ddae2dd174c0983ce4bb5799ed40f99",
+    "content_type": "audio/mpeg",
+    "length": "150927",
+    "note": "GET-meta path the app refresh uses; qualified against the published resource (no new spend)."
+  },
+  "notes": "Audio ledger is a per-process conservative reservation cap ($1 / 500000 tokens). After several qualification submissions the audio lane refused further dispatch (provider attempt failed: not_dispatched) \u2014 the budget guard working as designed. The committed PASS evidence is the first admitted submit->generate->listen journey; GET-meta re-qualified against its published artifact without new spend."
 }

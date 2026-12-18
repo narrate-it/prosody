@@ -324,9 +324,12 @@ class ProsodyPlayback extends BaseAudioHandler with SeekHandler {
   @visibleForTesting
   void handleInterruption(AudioInterruptionEvent event) {
     if (event.begin) {
-      _resumeAfterInterruption =
-          _playing && event.type != AudioInterruptionType.duck;
+      final wasPlaying = _playing;
+      // pause() clears any pending resume; re-arm it only for active playback
+      // so a manual pause during the interruption is not auto-resumed.
       unawaited(pause());
+      _resumeAfterInterruption =
+          wasPlaying && event.type != AudioInterruptionType.duck;
     } else if (event.type == AudioInterruptionType.pause &&
         _resumeAfterInterruption) {
       _resumeAfterInterruption = false;
@@ -694,6 +697,8 @@ class ProsodyPlayback extends BaseAudioHandler with SeekHandler {
     _visualTimer?.cancel();
     _visualTimer = null;
     _waitingForMore = false;
+    // An explicit pause cancels any pending interruption resume.
+    _resumeAfterInterruption = false;
     await _audio.pause();
     if (generation != _generation) {
       return;

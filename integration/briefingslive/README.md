@@ -16,8 +16,11 @@
    chained audio intent -> `202 {resource_id, job_id}`.
 5. `GET /briefings/published?resource=…` -> published script read (sole-worker
    real OpenRouter rewrite -> settlement -> publication).
-6. `HEAD` + `GET /briefings/audio/published?resource=…` -> private mp3, verified
+6. `GET /briefings/audio/published?resource=…` -> private mp3, verified
    byte-for-byte against `X-Artifact-SHA256` and probed playable with `ffprobe`.
+   The route is **GET-only**: a `HEAD` request is not routed (live-verified `404`),
+   so the app's refresh reads the GET artifact headers and cancels the body
+   (`publishedAudioMeta`) rather than using HEAD.
 
 Full magic-link email DELIVERY + confirm against the live issuer was qualified
 separately (qual-20261217: captured SES-signed `.eml` + `magic-confirm`
@@ -35,13 +38,18 @@ See `result.json` (public-safe; no credentials). Summary:
 - submit `202`, resource `01a2873e-fd30-7f3a-9bd5-2e7771c2f602`.
 - script published version 5, real `openai/gpt-4o-mini` rewrite, cost 28 micro-USD
   (basis `actual`), generation `gen-1797565382-HQX8du9UsGzmxfL7STbU`.
-- audio `HEAD` initially `404` (audio chains AFTER the script publication's known
-  COMMIT), then `GET 200`: 150927 bytes, `audio/mpeg`,
-  SHA-256 `b33b32f7…40f99` matched the served `X-Artifact-SHA256` exactly.
+- audio chains AFTER the script publication's known COMMIT; `GET 200`: 150927
+  bytes, `audio/mpeg`, SHA-256 `b33b32f7…40f99` matched the served
+  `X-Artifact-SHA256` exactly. `HEAD` probe `404` (GET-only route, not served).
+  GET-meta path (headers, body cancelled) re-qualified `200` against the published
+  artifact with no new spend.
 - `ffprobe`: `mp3`, duration `9.430188`s, bit_rate `128037` — playable.
 
 Provider spend is tiny (one small rewrite + one short speech), within the
-<= $50/month budget. The session cookie jar (`jar.txt`), the mp3 and raw audio
+<= $50/month budget. The audio ledger is a per-process conservative reservation
+cap ($1 / 500000 tokens); after several qualification submissions the audio lane
+refused further dispatch (`provider attempt failed: not_dispatched`) — the budget
+guard working as designed. The committed PASS is the first admitted journey. The session cookie jar (`jar.txt`), the mp3 and raw audio
 headers are private/bulky and are git-ignored; only `result.json` is committed.
 
 This is server-side integration evidence. It is NOT iOS device acceptance; the
