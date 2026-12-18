@@ -59,3 +59,68 @@ boot. The existing preview-reviewed cost ceiling (g6-standard-1 us-west,
 
 Let's Encrypt custody in `.private/acme/` (lego). Renew before ~2027-01-12,
 re-copy to `tls/`, restart the service. Renewal remains an operating task.
+
+## Application operations (submit -> generate -> listen)
+
+The host composition (`backend/host`) mounts the `backend/operations` paid lanes
+(`prosody.briefing.script` rewrite, `prosody.briefing.audio` mp3 synthesis) as
+session-protected business routes beside the native account/issuer graph, driven
+by ONE application sole-worker loop. It is enabled only when operator
+`ops.json` custody is present; absent config serves the account graph alone,
+visibly. The AMOS host worker claims only `delivery.Kind`; the application
+worker claims only `prosody.briefing.*` (via `sqlstore.Config.ClaimKinds`), so
+there is no second scheduler and no claim contention.
+
+Operator provisioning (reviewed, separate gate; the host never installs schema):
+
+1. Apply the app-owned schema + runtime grants as the installation owner:
+   `psql ... -U prosody_owner -d prosody -f packaging/linux/operations-schema.sql`
+   (generated from `operations.SchemaSQL()`; creates `app_briefing_resources`
+   incl. `audio_sha256`/`audio_published_at`, `app_paid_attempts`,
+   `app_stage_checkpoints`, and grants SELECT/INSERT/UPDATE to `prosody_runtime`).
+   The `amos_jobs` fragment is already installed by the native host.
+2. Deliver `ops.json` (from `ops.json.template`) into `/var/lib/prosody-custody`
+   (owner `prosody`, 0600). Budget caps are explicit; the BYOK key file path it
+   names is delivered separately.
+3. Deliver the BYOK OpenRouter key to the `openRouterKeyFile` path
+   (owner `prosody`, 0600). The key never enters the binary, image, unit or logs.
+4. Create the artifacts dir (`artifactsDir`, owner `prosody`, 0700). It MUST live
+   under the unit's `ReadWritePaths` (`/var/lib/prosody-custody`); the template
+   uses `/var/lib/prosody-custody/artifacts` because `ProtectSystem=strict` makes
+   other paths read-only. The host's `OpenStore` creates it 0700 on first start.
+5. Restart `prosody-host`; the journal shows
+   `application operations worker enabled (prosody.briefing lanes)`.
+
+Routes (all `RequireSession`; native session + CSRF middleware; unsafe methods
+require the `X-CSRF-Token` header and an allowed `Origin`):
+
+- `GET  /api/briefings/session` → `{csrf, workspace_id, person_id}`.
+- `POST /api/briefings/submit` → script intake (optional `audio` intent chains
+  the synthesis after the script publication's known COMMIT).
+- `GET  /api/briefings/published?resource=<uuid>` → published script JSON.
+- `POST /api/briefings/audio/submit` → manual audio intake for a published script.
+- `GET  /api/briefings/audio/published?resource=<uuid>` → `audio/mpeg` bytes.
+
+The personal workspace is resolved with a plain SELECT (runtime role holds
+SELECT on `workspaces`/`identity_persons`); this is application-owned scoping,
+not a native current-workspace authority assertion. On-device playback
+acceptance remains a separate gate.
+
+Operating notes / disclosed limits:
+
+- **Budget caps are per-process.** The provider ledger is in-memory and does not
+  survive restarts; `budgetTokens`/`budgetCostMicroUSD` bound cumulative spend
+  for one host process lifetime, and a restart resets them. They are a runtime
+  safety ceiling, not a durable monthly invoice. Durable charge evidence lives in
+  `app_paid_attempts` (per-attempt `charged_micro_usd`/`charge_basis`); reconcile
+  monthly spend from that journal against the ≤ $50/month operating budget.
+- **Audio chaining is best-effort after the script COMMIT.** A declared audio
+  intent is submitted right after the script publication's known COMMIT; a crash
+  in that window or a transient intake error leaves the script published and the
+  intent not auto-retried (fail-visible, stderr). The manual audio intake
+  (`POST /api/briefings/audio/submit`) remains available and is admitted again
+  after a terminal audio failure (fresh idempotency key + pending-job guard).
+- **Audio intake concurrency.** The default audio idempotency key is fresh per
+  intake; a row lock + pending-job guard in one transaction serializes concurrent
+  intakes so a still-pending attempt is never raced into a second paid dispatch.
+  Retry after a terminal (dead) attempt is admitted under a new original identity.

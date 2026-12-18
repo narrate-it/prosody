@@ -16,8 +16,8 @@ var ErrBudgetExhausted = errors.New("provider budget exhausted")
 // tokens, supplied explicitly by the caller from the current catalog; there
 // is no guessed or default price.
 const (
-	maxAdmissionTokens = 10_000_000
-	maxPriceMicroUSD   = 1_000_000_000 // $1000 per million tokens
+	MaxAdmissionTokens = 10_000_000
+	MaxPriceMicroUSD   = 1_000_000_000 // $1000 per million tokens
 	microPerUnit       = 1_000_000
 )
 
@@ -29,8 +29,8 @@ type Price struct {
 }
 
 func (p Price) valid() bool {
-	return p.PromptMicroUSDPerMillion >= 0 && p.PromptMicroUSDPerMillion <= maxPriceMicroUSD &&
-		p.CompletionMicroUSDPerMillion >= 0 && p.CompletionMicroUSDPerMillion <= maxPriceMicroUSD
+	return p.PromptMicroUSDPerMillion >= 0 && p.PromptMicroUSDPerMillion <= MaxPriceMicroUSD &&
+		p.CompletionMicroUSDPerMillion >= 0 && p.CompletionMicroUSDPerMillion <= MaxPriceMicroUSD
 }
 
 // Admission is the caller-owned worst-case estimate for one paid request.
@@ -47,7 +47,7 @@ type Admission struct {
 
 func (a Admission) worstCase() (tokens int64, microUSD int64, err error) {
 	if a.PromptTokens <= 0 || a.MaxCompletionTokens <= 0 ||
-		a.PromptTokens > maxAdmissionTokens || a.MaxCompletionTokens > maxAdmissionTokens ||
+		a.PromptTokens > MaxAdmissionTokens || a.MaxCompletionTokens > MaxAdmissionTokens ||
 		!a.Price.valid() {
 		return 0, 0, errors.New("invalid budget admission")
 	}
@@ -150,7 +150,7 @@ func (r *Reservation) Settle(promptTokens, completionTokens int) Record {
 		return Record{}
 	}
 	r.done = true
-	if promptTokens <= 0 || completionTokens <= 0 || promptTokens > maxAdmissionTokens || completionTokens > maxAdmissionTokens {
+	if promptTokens <= 0 || completionTokens <= 0 || promptTokens > MaxAdmissionTokens || completionTokens > MaxAdmissionTokens {
 		return r.settleLocked(r.tokens, r.micro, BasisReserved)
 	}
 	return r.settleLocked(int64(promptTokens)+int64(completionTokens),

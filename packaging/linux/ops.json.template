@@ -1,0 +1,14 @@
+{
+  "budgetTokens": 500000,
+  "budgetCostMicroUSD": 1000000,
+  "pollIntervalMilliseconds": 500,
+  "leaseSeconds": 180,
+  "continuationDelayMilliseconds": 1000,
+  "nativeRole": "prosody_runtime",
+  "appRole": "prosody_owner",
+  "workerOwner": "prosody-operations-worker",
+  "openRouterKeyFile": "/var/lib/prosody-custody/openrouter.key",
+  "artifactsDir": "/var/lib/prosody-custody/artifacts",
+  "maxAttempts": 3,
+  "maxReconciliationAttempts": 4
+}

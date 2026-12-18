@@ -1,7 +1,7 @@
 // Package operations composes the Prosody application operations (submit ->
-// generate -> listen groundwork) against the landed AMOS public B/C surface at
-// exact revision 9a44fad1d132e2527317946e4dfe4aa295e121d0 (app/queueconsumption
-// #571, app/workresolve #575, app/paiddispatch #574, app/publicationtx #576).
+// generate -> listen) against the landed AMOS public B/C surface at exact
+// revision 9975526e17cfe5ca53c18aa3710e9207f6357638 (app/queueconsumption #571,
+// app/workresolve #575 + #563, app/paiddispatch #574, app/publicationtx #576).
 //
 // It is application-owned composition ONLY: no AMOS internal import, no private
 // authority table, no second scheduler and no alternate settlement path. Every
@@ -10,7 +10,7 @@
 // that known COMMIT and is never presented as native finality (F) or a durable
 // AMOS receipt.
 //
-// Two job lanes are composed:
+// Three job lanes are composed:
 //
 //   - prosody.briefing.script: one paid external-effect rewrite dispatch through
 //     app/paiddispatch around the application-owned BYOK provider transport
@@ -21,20 +21,31 @@
 //     transaction. The published read path serves only rows whose declared
 //     publication column is non-NULL.
 //
+//   - prosody.briefing.audio: the SAME paid single-stage composition around the
+//     budgeted speech transport (mp3). Its intake binds the exact published
+//     script bytes; its publication declares the app-owned audio_published_at
+//     column and requires the script publication first. A script intake may
+//     declare an audio intent; the sole worker then submits the audio job as a
+//     fresh application intake AFTER the script publication's known COMMIT.
+//     This is application-owned chaining of two single-stage paid jobs, NOT a
+//     checkpoint-family stage advance and NOT a native next-stage admission.
+//
 //   - prosody.briefing.plan: the local checkpoint-family stage continuation
 //     through app/queueconsumption + app/workresolve with an app-declared
-//     same-transaction checkpoint write. Second-stage advancement ALWAYS refuses
-//     at AdmitNextStageTxV1 with ErrStageAdvanceBlocked (wrapping
-//     workresolve.ErrNextStageUnsupported): the native queue-COMMIT owner and
-//     next-stage journal admission are the OPEN AMOS draft #563. The composition
+//     same-transaction checkpoint write. At this pin AMOS #563 HAS landed the
+//     native sole-Worker settlement and next-stage admission, but the supported
+//     settled origin (ContinueSettledStageTxV1) carries a repo-internal admission
+//     type external modules cannot mint; the provisional ContinueStageTxV1
+//     origin still fail-closes AdmitNextStageTxV1 with ErrNextStageUnsupported
+//     BY DESIGN. This lane therefore still refuses with ErrStageAdvanceBlocked,
 //     rolls back the whole borrowed transaction and reports a safe retry; it
-//     never fakes stage progress.
+//     never fakes stage progress. The submit -> generate -> listen journey is
+//     served by the two paid lanes above, which need no next-stage admission.
 //
-// The full submit -> generate -> listen journey (script -> narrate -> published
-// audio) is NOT possible until #563 lands; this package does not claim it. The
-// native published feed/media closure read side (internal/consumptionresources)
-// is not importable; ReadPublished is the application-owned read against the
-// same declared publication-column contract, not that native closure.
+// The native published feed/media closure read side (internal/consumptionresources)
+// is not importable; ReadPublished/ReadPublishedAudio are the application-owned
+// reads against the same declared publication-column contract, not that native
+// closure.
 package operations
 
 import (
@@ -46,7 +57,9 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/ajent-social/amos/app/publicationtx"
 	"github.com/ajent-social/amos/app/workresolve"
+	"github.com/ajent-social/amos/jobs"
 	"github.com/ajent-social/amos/jobs/sqlstore"
 	"github.com/google/uuid"
 	"github.com/narrate-it/prosody/backend/provider"
@@ -64,18 +77,23 @@ var (
 	// unpublished resource without disclosing which case held, mirroring the
 	// native read-side publication admission.
 	ErrUnpublished = errors.New("briefing unpublished")
-	// ErrStageAdvanceBlocked is the precise, visible dependency refusal at the
-	// missing native seam: AMOS OPEN draft #563 (native queue-COMMIT
-	// marker/finality/recovery owner + next-stage journal admission). It wraps
-	// workresolve.ErrNextStageUnsupported so errors.Is matches both. It is not
-	// retryable into success: repeating the attempt cannot advance a stage
-	// until that native owner lands and this composition is reviewed again.
-	ErrStageAdvanceBlocked = fmt.Errorf("prosody stage advance blocked pending AMOS #563: %w", workresolve.ErrNextStageUnsupported)
+	// ErrStageAdvanceBlocked is the precise, visible refusal at the native
+	// next-stage seam. AMOS #563 (merged at 9975526e) landed the native
+	// sole-Worker settlement and next-stage admission, but the settled admission
+	// handle is minted only inside AMOS: the public ContinueSettledStageTxV1
+	// signature carries a repo-internal admission type external modules cannot
+	// construct, and the provisional ContinueStageTxV1 origin still fail-closes
+	// by design. It wraps workresolve.ErrNextStageUnsupported so errors.Is
+	// matches both. It is not retryable into success from this module: a
+	// supported checkpoint-family advance requires a public settled-admission
+	// handoff and a reviewed revisit of this composition.
+	ErrStageAdvanceBlocked = fmt.Errorf("prosody checkpoint stage advance blocked: settled next-stage admission is repo-internal in AMOS: %w", workresolve.ErrNextStageUnsupported)
 )
 
 // Job kinds owned by this composition.
 const (
 	KindScript = "prosody.briefing.script"
+	KindAudio  = "prosody.briefing.audio"
 	KindPlan   = "prosody.briefing.plan"
 )
 
@@ -85,6 +103,15 @@ const (
 // Tests may substitute a stub; a stub never qualifies the live provider.
 type Transport interface {
 	Rewrite(ctx context.Context, key string, r provider.RewriteRequest, a provider.Admission) (provider.RewriteResult, error)
+}
+
+// SpeechTransport is the paid speech transport the audio lane's dispatch
+// admission wraps. The real binding is *provider.Provider (one budgeted
+// /audio/speech call, mp3, conservative reserved charge); there is no
+// unbudgeted paid path. Tests may substitute a stub; a stub never qualifies
+// the live provider.
+type SpeechTransport interface {
+	Synthesize(ctx context.Context, key string, r provider.SpeechRequest, a provider.Admission) (provider.SpeechResult, error)
 }
 
 // ReconcileProbe reports the application's free remote observation for one
@@ -113,6 +140,7 @@ type Config struct {
 	Store          *sqlstore.Store
 	Plan           *Plan
 	Transport      Transport
+	Speech         SpeechTransport
 	KeySource      func(context.Context) (string, error)
 	Artifacts      *provider.Store
 	Probe          ReconcileProbe
@@ -131,6 +159,9 @@ type Service struct {
 	store     *sqlstore.Store
 	plan      *Plan
 	transport Transport
+	speech    SpeechTransport
+	script    paidLane
+	audio     paidLane
 	keySource func(context.Context) (string, error)
 	artifacts *provider.Store
 	probe     ReconcileProbe
@@ -145,7 +176,7 @@ type Service struct {
 // owner or non-positive lease refuses; nothing is discovered or defaulted
 // silently except the documented Probe/RetryAfter defaults.
 func New(cfg Config) (*Service, error) {
-	if cfg.DB == nil || cfg.Store == nil || !cfg.Plan.valid() || cfg.Transport == nil ||
+	if cfg.DB == nil || cfg.Store == nil || !cfg.Plan.valid() || cfg.Transport == nil || cfg.Speech == nil ||
 		cfg.KeySource == nil || cfg.Artifacts == nil ||
 		cfg.InstallationID == uuid.Nil || cfg.ApplicationID == uuid.Nil ||
 		cfg.Owner == "" || len(cfg.Owner) > 128 || strings.TrimSpace(cfg.Owner) != cfg.Owner ||
@@ -160,12 +191,65 @@ func New(cfg Config) (*Service, error) {
 	if retry == 0 {
 		retry = time.Second
 	}
-	return &Service{
-		db: cfg.DB, store: cfg.Store, plan: cfg.Plan, transport: cfg.Transport,
+	s := &Service{
+		db: cfg.DB, store: cfg.Store, plan: cfg.Plan, transport: cfg.Transport, speech: cfg.Speech,
 		keySource: cfg.KeySource, artifacts: cfg.Artifacts, probe: probe,
 		install: cfg.InstallationID, app: cfg.ApplicationID,
 		owner: cfg.Owner, lease: cfg.Lease, retry: retry,
-	}, nil
+	}
+	s.script = paidLane{
+		kind: KindScript, decl: cfg.Plan.paidDecl, artifact: provider.KindScript,
+		decode: func(b []byte) error { _, err := decodePaidRequest(b); return err },
+		dispatch: func(ctx context.Context, key string, canonical []byte) (paidDispatch, error) {
+			req, err := decodePaidRequest(canonical)
+			if err != nil {
+				return paidDispatch{}, err
+			}
+			r, terr := s.transport.Rewrite(ctx, key, req.rewrite(), req.admission())
+			return paidDispatch{
+				outcome: r.Outcome, chargedMicroUSD: r.ChargedMicroUSD, chargeBasis: r.ChargeBasis,
+				usable:   strings.TrimSpace(r.Text) != "",
+				artifact: []byte(r.Text),
+				manifest: provider.Manifest{
+					Kind: provider.KindScript, Model: req.Model,
+					GenerationID: r.Outcome.GenerationID, RequestID: r.Outcome.RequestID,
+					PromptTokens: r.Outcome.PromptTokens, CompletionTokens: r.Outcome.CompletionTokens,
+					CostMicroUSD: r.ChargedMicroUSD, CostBasis: string(r.ChargeBasis),
+				},
+			}, terr
+		},
+		publishInTx: func(ctx context.Context, tx *sql.Tx, job jobs.Job, hold *sqlstore.LeaseHold, target publicationtx.TargetV1, digest string) (publicationtx.StageReadyReceiptV1, error) {
+			return s.publishContent(ctx, tx, job, hold, target, digest, "script_sha256", " AND published_at IS NULL", s.plan.pubDecl)
+		},
+	}
+	s.audio = paidLane{
+		kind: KindAudio, decl: cfg.Plan.audioDecl, artifact: provider.KindAudio,
+		decode: func(b []byte) error { _, err := decodeAudioRequest(b); return err },
+		dispatch: func(ctx context.Context, key string, canonical []byte) (paidDispatch, error) {
+			req, err := decodeAudioRequest(canonical)
+			if err != nil {
+				return paidDispatch{}, err
+			}
+			r, terr := s.speech.Synthesize(ctx, key, req.speech(), req.admission())
+			return paidDispatch{
+				outcome: r.Outcome, chargedMicroUSD: r.ChargedMicroUSD, chargeBasis: r.ChargeBasis,
+				// The lane requests response_format=mp3 and serves audio/mpeg;
+				// a non-MPEG audio response is unusable, never served mislabeled.
+				usable:   len(r.Audio) > 0 && strings.HasPrefix(r.ContentType, "audio/mpeg"),
+				artifact: r.Audio,
+				manifest: provider.Manifest{
+					Kind: provider.KindAudio, Model: req.Model,
+					GenerationID: r.Outcome.GenerationID, RequestID: r.Outcome.RequestID,
+					PromptTokens: r.Outcome.PromptTokens, CompletionTokens: r.Outcome.CompletionTokens,
+					CostMicroUSD: r.ChargedMicroUSD, CostBasis: string(r.ChargeBasis),
+				},
+			}, terr
+		},
+		publishInTx: func(ctx context.Context, tx *sql.Tx, job jobs.Job, hold *sqlstore.LeaseHold, target publicationtx.TargetV1, digest string) (publicationtx.StageReadyReceiptV1, error) {
+			return s.publishContent(ctx, tx, job, hold, target, digest, "audio_sha256", " AND published_at IS NOT NULL AND audio_published_at IS NULL", s.plan.audioPubDecl)
+		},
+	}
+	return s, nil
 }
 
 // conservativeProbe never attests no-effect and reads no metadata. An operator

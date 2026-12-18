@@ -22,9 +22,9 @@ const (
 	MaxRewriteCompletionTokens = 8192
 	maxModelBytes              = 200
 	maxVoiceBytes              = 100
-	maxInstructionsBytes       = 16000
-	maxSourceBytes             = 200000
-	maxSpeechTextBytes         = 64000
+	MaxInstructionsBytes       = 16000
+	MaxSourceBytes             = 200000
+	MaxSpeechTextBytes         = 64000
 	maxRewriteResponseBytes    = 2 << 20
 	maxSpeechResponseBytes     = 64 << 20
 	maxGenerationResponseBytes = 64 << 10
@@ -155,8 +155,8 @@ type RewriteRequest struct {
 
 func (r RewriteRequest) validate() error {
 	if !validText(r.Model, maxModelBytes, false) ||
-		!validText(r.Instructions, maxInstructionsBytes, true) ||
-		!validText(r.Source, maxSourceBytes, false) ||
+		!validText(r.Instructions, MaxInstructionsBytes, true) ||
+		!validText(r.Source, MaxSourceBytes, false) ||
 		r.MaxTokens < 1 || r.MaxTokens > MaxRewriteCompletionTokens {
 		return errors.New("invalid rewrite request")
 	}
@@ -244,7 +244,7 @@ type SpeechRequest struct {
 func (r SpeechRequest) validate() error {
 	if !validText(r.Model, maxModelBytes, false) ||
 		!validText(r.Voice, maxVoiceBytes, false) ||
-		!validText(r.Text, maxSpeechTextBytes, false) {
+		!validText(r.Text, MaxSpeechTextBytes, false) {
 		return errors.New("invalid speech request")
 	}
 	return nil
