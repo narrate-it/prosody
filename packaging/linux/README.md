@@ -84,7 +84,10 @@ Operator provisioning (reviewed, separate gate; the host never installs schema):
    names is delivered separately.
 3. Deliver the BYOK OpenRouter key to the `openRouterKeyFile` path
    (owner `prosody`, 0600). The key never enters the binary, image, unit or logs.
-4. Create the artifacts dir (`artifactsDir`, owner `prosody`, 0700).
+4. Create the artifacts dir (`artifactsDir`, owner `prosody`, 0700). It MUST live
+   under the unit's `ReadWritePaths` (`/var/lib/prosody-custody`); the template
+   uses `/var/lib/prosody-custody/artifacts` because `ProtectSystem=strict` makes
+   other paths read-only. The host's `OpenStore` creates it 0700 on first start.
 5. Restart `prosody-host`; the journal shows
    `application operations worker enabled (prosody.briefing lanes)`.
 

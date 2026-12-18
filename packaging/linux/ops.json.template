@@ -8,7 +8,7 @@
   "appRole": "prosody_owner",
   "workerOwner": "prosody-operations-worker",
   "openRouterKeyFile": "/var/lib/prosody-custody/openrouter.key",
-  "artifactsDir": "/var/lib/prosody-artifacts",
+  "artifactsDir": "/var/lib/prosody-custody/artifacts",
   "maxAttempts": 3,
   "maxReconciliationAttempts": 4
 }
