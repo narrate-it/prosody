@@ -1,0 +1,444 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:just_audio/just_audio.dart' as audio;
+import 'package:prosody/data/briefings_api.dart';
+import 'package:prosody/data/briefings_journal.dart';
+import 'package:prosody/data/briefings_models.dart';
+import 'package:prosody/data/briefings_session.dart';
+import 'package:prosody/playback/handler.dart';
+import 'package:prosody/ui/briefings_home.dart';
+
+class _Audio extends Fake implements audio.AudioPlayer {
+  final seeks = <Duration>[];
+  @override
+  Future<Duration?> setFilePath(String path,
+      {Duration? initialPosition, bool preload = true, dynamic tag}) async {
+    return const Duration(seconds: 8);
+  }
+
+  @override
+  Future<void> stop() async {}
+  @override
+  Future<void> pause() async {}
+  @override
+  Future<void> play() async {}
+  @override
+  Future<void> dispose() async {}
+  @override
+  Future<void> seek(Duration? position, {int? index}) async {
+    if (position != null) seeks.add(position);
+  }
+  @override
+  double get speed => 1;
+  @override
+  Duration get position => Duration.zero;
+  @override
+  Duration get bufferedPosition => Duration.zero;
+  @override
+  audio.ProcessingState get processingState => audio.ProcessingState.ready;
+  @override
+  Stream<audio.PlayerState> get playerStateStream => const Stream.empty();
+  @override
+  Stream<Duration> get positionStream => const Stream.empty();
+  @override
+  Stream<audio.PlayerException> get errorStream => const Stream.empty();
+}
+
+
+/// In-memory store so the widget test does no real file IO inside the fake-async
+/// pump zone (real IO would never complete under tester.pump).
+class _MemoryStore implements BriefingsStore {
+  final Map<String, List<BriefingEntry>> _entries = {};
+  final Directory audioDir;
+  _MemoryStore(this.audioDir);
+  String _key(String w, String p) => '$w.$p';
+  @override
+  Future<List<BriefingEntry>> load(String w, String p) async =>
+      List.of(_entries[_key(w, p)] ?? []);
+  @override
+  Future<void> add(String w, String p, BriefingEntry e) async {
+    final list = _entries[_key(w, p)] ??= [];
+    if (!list.any((x) => x.resourceId == e.resourceId)) list.insert(0, e);
+  }
+  @override
+  Future<void> update(String w, String p, BriefingEntry e) async {
+    final list = _entries[_key(w, p)] ?? [];
+    final i = list.indexWhere((x) => x.resourceId == e.resourceId);
+    if (i >= 0) list[i] = e;
+  }
+  @override
+  Future<void> updatePublished(String w, String p, BriefingEntry e) async {
+    final list = _entries[_key(w, p)] ?? [];
+    final i = list.indexWhere((x) => x.resourceId == e.resourceId);
+    if (i >= 0) {
+      list[i] = list[i].copyWith(
+        title: e.title,
+        scriptPublishedAt: e.scriptPublishedAt,
+        audioPublishedAt: e.audioPublishedAt,
+        audioSha256: e.audioSha256,
+        audioBytes: e.audioBytes,
+        audioDurationMs: e.audioDurationMs,
+      );
+    }
+  }
+  @override
+  Future<void> saveProgress(String w, String p, String id,
+      {required int positionMs, required bool completed}) async {
+    final list = _entries[_key(w, p)] ?? [];
+    final i = list.indexWhere((x) => x.resourceId == id);
+    if (i >= 0) {
+      list[i] = list[i].copyWith(positionMs: positionMs, completed: completed);
+    }
+  }
+  @override
+  File audioFile(String sha) => File('${audioDir.path}/$sha.mp3');
+  @override
+  Future<File> writeAudio(String sha, List<int> bytes) async {
+    final f = audioFile(sha);
+    await f.writeAsBytes(bytes, flush: true);
+    return f;
+  }
+  @override
+  Future<void> clearAudio() async {}
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const bridge = MethodChannel('briefings-home-test');
+  const audioSessionChannel = MethodChannel('com.ryanheise.audio_session');
+  final origin = Uri.parse('https://api.prosody.example');
+  const cookie = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+  const resource = '01a28703-8817-72cb-b13e-50edfba285ca';
+  final keychain = <String, Map<String, String>>{};
+  late Directory root;
+  late _MemoryStore journal;
+
+  setUp(() async {
+    keychain.clear();
+    root = await Directory.systemTemp.createTemp('prosody-home-test');
+    journal = _MemoryStore(root);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(audioSessionChannel, (call) async => null);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(bridge, (call) async {
+      final args = (call.arguments as Map).cast<String, dynamic>();
+      final binding = args['binding'] as String;
+      if (call.method == 'read') return keychain[binding];
+      if (call.method == 'write') {
+        keychain[binding] = {
+          'token': args['token'] as String,
+          'expires': args['expires'] as String,
+        };
+      }
+      if (call.method == 'delete') keychain.remove(binding);
+      return null;
+    });
+  });
+  tearDown(() async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(bridge, null);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(audioSessionChannel, null);
+    if (await root.exists()) await root.delete(recursive: true);
+  });
+
+  http.Client router(
+    Future<http.Response> Function(http.Request request) handle,
+  ) => MockClient((request) async {
+    switch (request.url.path) {
+      case '/magic-link/confirm':
+        return http.Response('{"authenticated":true}', 200, headers: {
+          'set-cookie':
+              '${BriefingsSession.sessionCookieName}=$cookie; Max-Age=43200',
+        });
+      case '/briefings/session':
+        return http.Response(
+          '{"csrf":"csrf","workspace_id":"w","person_id":"p"}',
+          200,
+        );
+      default:
+        return handle(request);
+    }
+  });
+
+  Future<BriefingsSession> signedIn(http.Client client) async {
+    final session = BriefingsSession(origin, client: client, bridge: bridge);
+    await session.confirmLink(
+      'https://api.prosody.example/magic-link?challenge=01a28633-6a90-78b3-8cfe-ba9465f8dc65&token=t',
+    );
+    return session;
+  }
+
+  Widget app(BriefingsApi api, BriefingsSession session, ProsodyPlayback playback) =>
+      MaterialApp(
+        home: BriefingsHome(
+          api: api,
+          session: session,
+          journal: journal,
+          playback: playback,
+          onSignOut: () async {},
+        ),
+      );
+
+
+  /// Bounded frame pump: the home owns a periodic progress timer and animating
+  /// refresh indicators, so pumpAndSettle would never settle. Advance a fixed
+  /// number of frames to let the mocked async work complete.
+  Future<void> settle(WidgetTester tester) async {
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+  }
+
+  testWidgets('an empty journal shows the truthful quiet state, no fabrication',
+      (tester) async {
+    final client = router((_) async => http.Response('{}', 404));
+    final session = await signedIn(client);
+    final api = BriefingsApi(origin, session, client: client);
+    final playback = ProsodyPlayback(audioPlayer: _Audio());
+    await tester.pumpWidget(app(api, session, playback));
+    await settle(tester);
+    expect(find.text('A little quiet, for now.'), findsOneWidget);
+    expect(find.text('New briefing'), findsOneWidget);
+    await playback.dispose();
+    api.close();
+    session.close();
+  });
+
+  testWidgets('a published audio briefing is ready to listen and opens the player',
+      (tester) async {
+    // Seed a journaled, published, cached briefing. The cached file is written
+    // synchronously: testWidgets bodies run in a fake-async zone where real
+    // async file IO would never complete.
+    final sha = 'f' * 64;
+    journal.audioFile(sha).writeAsBytesSync(List.filled(64, 0));
+    await journal.add(
+      'w',
+      'p',
+      BriefingEntry(
+        resourceId: resource,
+        title: 'Morning brief',
+        submittedAt: DateTime.utc(2026, 12, 18),
+        scriptPublishedAt: DateTime.utc(2026, 12, 18, 2),
+        audioPublishedAt: DateTime.utc(2026, 12, 18, 2, 1),
+        audioSha256: sha,
+        audioBytes: 64,
+        audioDurationMs: 8000,
+      ),
+    );
+    final client = router((request) async {
+      if (request.url.path == '/briefings/published') {
+        return http.Response(
+          jsonEncode({
+            'resource_id': resource,
+            'title': 'Morning brief',
+            'script': 'Spoken text.',
+            'published_at': '2026-12-18T02:00:00Z',
+            'version': 5,
+            'manifest': {},
+          }),
+          200,
+        );
+      }
+      if (request.url.path == '/briefings/audio/published') {
+        return http.Response('', 200, headers: {
+          'content-type': 'audio/mpeg',
+          'x-artifact-sha256': sha,
+          'x-published-at': '2026-12-18T02:01:00Z',
+          'content-length': '64',
+        });
+      }
+      return http.Response('{}', 404);
+    });
+    final session = await signedIn(client);
+    final api = BriefingsApi(origin, session, client: client);
+    final playback = ProsodyPlayback(audioPlayer: _Audio());
+    await tester.pumpWidget(app(api, session, playback));
+    await settle(tester);
+    expect(find.text('Morning brief'), findsOneWidget);
+    expect(find.text('Ready to listen'), findsOneWidget);
+    expect(find.text('Ready to listen'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.play_circle_outline_rounded));
+    await tester.pump();
+    // Let the handler's audio_service stream futures settle in real time, then
+    // advance frames for the player route transition.
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 300)),
+    );
+    await settle(tester);
+    expect(find.text('Now playing'), findsOneWidget);
+    await playback.dispose();
+    api.close();
+    session.close();
+  });
+
+  testWidgets('composing and submitting journals a new preparing briefing',
+      (tester) async {
+    var submitted = false;
+    final client = router((request) async {
+      if (request.url.path == '/briefings/submit') {
+        submitted = true;
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        expect(body['title'], 'My brief');
+        expect(request.headers['X-CSRF-Token'], 'csrf');
+        return http.Response(
+          '{"resource_id":"$resource","job_id":"job","workspace_id":"w"}',
+          202,
+        );
+      }
+      return http.Response('{}', 404);
+    });
+    final session = await signedIn(client);
+    final api = BriefingsApi(origin, session, client: client);
+    final playback = ProsodyPlayback(audioPlayer: _Audio());
+    await tester.pumpWidget(app(api, session, playback));
+    await settle(tester);
+    await tester.tap(find.text('New briefing'));
+    await settle(tester);
+    await tester.enterText(find.widgetWithText(TextField, 'Title'), 'My brief');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Text to brief'),
+      'A source text to brief.',
+    );
+    await tester.tap(find.text('Submit briefing'));
+    await settle(tester);
+    expect(submitted, isTrue);
+    expect(find.text('My brief'), findsOneWidget);
+    expect(find.text('Preparing…'), findsOneWidget);
+    final entries = await journal.load('w', 'p');
+    expect(entries.single.resourceId, resource);
+    await playback.dispose();
+    api.close();
+    session.close();
+  });
+
+  testWidgets('refresh after listening preserves journaled progress (no clobber)',
+      (tester) async {
+    final sha = 'a' * 64;
+    journal.audioFile(sha).writeAsBytesSync(List.filled(64, 0));
+    await journal.add(
+      'w',
+      'p',
+      BriefingEntry(
+        resourceId: resource,
+        title: 'Morning brief',
+        submittedAt: DateTime.utc(2026, 12, 18),
+        scriptPublishedAt: DateTime.utc(2026, 12, 18, 2),
+        audioPublishedAt: DateTime.utc(2026, 12, 18, 2, 1),
+        audioSha256: sha,
+        audioBytes: 64,
+        audioDurationMs: 8000,
+      ),
+    );
+    final client = router((request) async {
+      if (request.url.path == '/briefings/published') {
+        return http.Response(
+          jsonEncode({
+            'resource_id': resource,
+            'title': 'Morning brief',
+            'script': 'Spoken text.',
+            'published_at': '2026-12-18T02:00:00Z',
+            'version': 5,
+            'manifest': {},
+          }),
+          200,
+        );
+      }
+      if (request.url.path == '/briefings/audio/published') {
+        return http.Response('', 200, headers: {
+          'content-type': 'audio/mpeg',
+          'x-artifact-sha256': sha,
+          'x-published-at': '2026-12-18T02:01:00Z',
+          'content-length': '64',
+        });
+      }
+      return http.Response('{}', 404);
+    });
+    final session = await signedIn(client);
+    final api = BriefingsApi(origin, session, client: client);
+    final playback = ProsodyPlayback(audioPlayer: _Audio());
+    await tester.pumpWidget(app(api, session, playback));
+    await settle(tester);
+    // Simulate the recorder persisting listening progress during playback.
+    await journal.saveProgress('w', 'p', resource,
+        positionMs: 4200, completed: false);
+    // A refresh must not clobber the persisted position.
+    await tester.tap(find.byTooltip('Refresh'));
+    await settle(tester);
+    final entry = (await journal.load('w', 'p')).single;
+    expect(entry.positionMs, 4200);
+    await playback.dispose();
+    api.close();
+    session.close();
+  });
+
+  testWidgets('play resumes from the freshest journaled position', (tester) async {
+    final sha = 'b' * 64;
+    journal.audioFile(sha).writeAsBytesSync(List.filled(64, 0));
+    await journal.add(
+      'w',
+      'p',
+      BriefingEntry(
+        resourceId: resource,
+        title: 'Morning brief',
+        submittedAt: DateTime.utc(2026, 12, 18),
+        scriptPublishedAt: DateTime.utc(2026, 12, 18, 2),
+        audioPublishedAt: DateTime.utc(2026, 12, 18, 2, 1),
+        audioSha256: sha,
+        audioBytes: 64,
+        audioDurationMs: 8000,
+      ),
+    );
+    final client = router((request) async {
+      if (request.url.path == '/briefings/published') {
+        return http.Response(
+          jsonEncode({
+            'resource_id': resource,
+            'title': 'Morning brief',
+            'script': 'Spoken text.',
+            'published_at': '2026-12-18T02:00:00Z',
+            'version': 5,
+            'manifest': {},
+          }),
+          200,
+        );
+      }
+      if (request.url.path == '/briefings/audio/published') {
+        return http.Response('', 200, headers: {
+          'content-type': 'audio/mpeg',
+          'x-artifact-sha256': sha,
+          'x-published-at': '2026-12-18T02:01:00Z',
+          'content-length': '64',
+        });
+      }
+      return http.Response('{}', 404);
+    });
+    final session = await signedIn(client);
+    final api = BriefingsApi(origin, session, client: client);
+    final player = _Audio();
+    final playback = ProsodyPlayback(audioPlayer: player);
+    await tester.pumpWidget(app(api, session, playback));
+    await settle(tester);
+    // The recorder persisted a position after the in-memory snapshot was loaded.
+    await journal.saveProgress('w', 'p', resource,
+        positionMs: 4200, completed: false);
+    await tester.tap(find.byIcon(Icons.play_circle_outline_rounded));
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 300)),
+    );
+    await settle(tester);
+    // Resume sought to the journaled 4200ms, not the stale in-memory 0.
+    expect(player.seeks, contains(const Duration(milliseconds: 4200)));
+    await playback.dispose();
+    api.close();
+    session.close();
+  });
+}

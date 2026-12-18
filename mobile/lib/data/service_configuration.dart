@@ -1,3 +1,4 @@
+import 'briefings_session.dart';
 import 'native_session.dart';
 
 /// Explicit release inputs, not proof of server registration or current access.
@@ -44,6 +45,12 @@ class ServiceConfiguration {
 
   /// Constructs the real native client without network or platform effects.
   NativeSession createSession() => NativeSession(session);
+
+  /// Constructs the cookie-session client for the LIVE briefing operations lane
+  /// (`/briefings/*`, native session + CSRF). The operations surface is cookie
+  /// protected, not Bearer; this is the session that can actually submit/read/
+  /// stream. Constructing it performs no network or platform call.
+  BriefingsSession createBriefingsSession() => BriefingsSession(origin);
 
   static Uri _origin(String value) {
     final uri = Uri.parse(value);
