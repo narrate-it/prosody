@@ -1,0 +1,5 @@
+# Private session cookie jar and bulky binary artifacts are never committed.
+jar.txt
+briefing.mp3
+audio.headers
+__pycache__/

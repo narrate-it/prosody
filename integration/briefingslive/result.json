@@ -1,0 +1,63 @@
+{
+  "base": "https://api.prosody.chat",
+  "started": "2026-12-18T03:42:54Z",
+  "magic_link_request": {
+    "status": 202,
+    "flow_cookie_set": true
+  },
+  "credential_signin": {
+    "status": 200,
+    "authenticated": true
+  },
+  "session": {
+    "status": 200,
+    "workspace_id": "01a28632-1312-7546-b289-c73a51fd5837",
+    "person_id": "01a28632-1312-7534-a731-49f74f80f3c2"
+  },
+  "submit": {
+    "status": 202,
+    "resource_id": "01a2873e-fd30-7f3a-9bd5-2e7771c2f602",
+    "job_id": "01a2873e-fd33-7267-ace2-8c2a80257fa7"
+  },
+  "script": {
+    "version": 5,
+    "published_at": "2026-12-18T03:43:03.227303Z",
+    "text": "The Prosody app successfully completed a live session with a worker dispatching an OpenRouter rewrite and ElevenLabs speech synthesis for public listening.",
+    "manifest": {
+      "kind": "script",
+      "sha256": "71881e6d2d7cce3e15e08cf68a42ac9543c01cb9ac84472d5633922e4425da7e",
+      "size_bytes": 155,
+      "model": "openai/gpt-4o-mini",
+      "generation_id": "gen-1797565382-HQX8du9UsGzmxfL7STbU",
+      "request_id": "",
+      "prompt_tokens": 67,
+      "completion_tokens": 27,
+      "cost_micro_usd": 28,
+      "cost_basis": "actual",
+      "created_at_utc": "2026-12-18T03:43:03.223366981Z"
+    }
+  },
+  "audio_head": {
+    "status": 404,
+    "sha256": null,
+    "content_type": "application/json",
+    "length": "107"
+  },
+  "audio": {
+    "status": 200,
+    "bytes": 150927,
+    "declared_sha256": "b33b32f7fecbc3463972f08d36be300f0ddae2dd174c0983ce4bb5799ed40f99",
+    "actual_sha256": "b33b32f7fecbc3463972f08d36be300f0ddae2dd174c0983ce4bb5799ed40f99",
+    "hash_match": true,
+    "content_type": "audio/mpeg",
+    "ffprobe": {
+      "format": {
+        "format_name": "mp3",
+        "duration": "9.430188",
+        "bit_rate": "128037"
+      }
+    }
+  },
+  "finished": "2026-12-18T03:43:07Z",
+  "result": "PASS"
+}

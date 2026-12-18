@@ -267,6 +267,7 @@ class ProsodyPlayback extends BaseAudioHandler with SeekHandler {
   bool get _advancing => _advancingGeneration == _generation;
   bool _transitioning = false;
   bool _playing = false;
+  bool _resumeAfterInterruption = false;
   bool get isPlaying => _playing;
   Duration get position => _segment == null || _segment!.kind == 'image'
       ? Duration.zero
@@ -313,12 +314,24 @@ class ProsodyPlayback extends BaseAudioHandler with SeekHandler {
       }),
     );
     _subscriptions.add(
-      session.interruptionEventStream.listen((event) {
-        if (event.begin) {
-          unawaited(pause());
-        }
-      }),
+      session.interruptionEventStream.listen(handleInterruption),
     );
+  }
+
+  /// Responds to an OS audio interruption (call/Siri). An interruption that
+  /// paused active playback earns an automatic resume when it ends; a manual
+  /// pause stays paused. Visible for testing the resume policy directly.
+  @visibleForTesting
+  void handleInterruption(AudioInterruptionEvent event) {
+    if (event.begin) {
+      _resumeAfterInterruption =
+          _playing && event.type != AudioInterruptionType.duck;
+      unawaited(pause());
+    } else if (event.type == AudioInterruptionType.pause &&
+        _resumeAfterInterruption) {
+      _resumeAfterInterruption = false;
+      unawaited(play());
+    }
   }
 
   void _broadcast() {
@@ -476,6 +489,7 @@ class ProsodyPlayback extends BaseAudioHandler with SeekHandler {
     _visualTimer = null;
     _waitingForMore = false;
     _playing = false;
+    _resumeAfterInterruption = false;
     VideoPlayerController? initializing;
     try {
       await _stopDecoders();
@@ -535,10 +549,14 @@ class ProsodyPlayback extends BaseAudioHandler with SeekHandler {
         initializing = null;
         controller.addListener(() => _videoChanged(controller));
       } else {
-        if (local == null) {
-          await _audio.setUrl(selected.media.toString());
-        } else {
+        if (local != null) {
           await _audio.setFilePath(local.path);
+        } else if (selected.media!.scheme == 'file') {
+          // A private artifact already fetched with the session credential and
+          // buffered to an app-private file plays locally; no public URL exists.
+          await _audio.setFilePath(selected.media!.toFilePath());
+        } else {
+          await _audio.setUrl(selected.media.toString());
         }
         if (generation != _generation) {
           return;
