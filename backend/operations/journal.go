@@ -11,7 +11,6 @@ import (
 	"github.com/ajent-social/amos/app/publicationtx"
 	"github.com/ajent-social/amos/jobs"
 	"github.com/google/uuid"
-	"github.com/narrate-it/prosody/backend/provider"
 )
 
 // AttemptRecord is one durable app-owned settlement-journal row. The identity
@@ -60,13 +59,14 @@ func (s *Service) recordAttempt(ctx context.Context, id paiddispatch.AttemptIden
 	return err
 }
 
-// markOutcome records the provider attempt observation and conservative charge.
-func (s *Service) markOutcome(ctx context.Context, attemptID uuid.UUID, outcome string, r provider.RewriteResult) error {
+// markOutcome records the provider attempt observation and conservative charge
+// for either paid lane (script or audio).
+func (s *Service) markOutcome(ctx context.Context, attemptID uuid.UUID, outcome string, d paidDispatch) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE public.app_paid_attempts
 	 SET outcome=$2, generation_id=NULLIF($3,''), request_id=NULLIF($4,''), charged_micro_usd=$5,
 	     charge_basis=NULLIF($6,''), updated_at=clock_timestamp()
 	 WHERE attempt_id=$1`,
-		attemptID, outcome, r.Outcome.GenerationID, r.Outcome.RequestID, r.ChargedMicroUSD, string(r.ChargeBasis))
+		attemptID, outcome, d.outcome.GenerationID, d.outcome.RequestID, d.chargedMicroUSD, string(d.chargeBasis))
 	return err
 }
 

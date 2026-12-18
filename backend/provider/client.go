@@ -24,7 +24,7 @@ const (
 	maxVoiceBytes              = 100
 	maxInstructionsBytes       = 16000
 	maxSourceBytes             = 200000
-	maxSpeechTextBytes         = 64000
+	MaxSpeechTextBytes         = 64000
 	maxRewriteResponseBytes    = 2 << 20
 	maxSpeechResponseBytes     = 64 << 20
 	maxGenerationResponseBytes = 64 << 10
@@ -244,7 +244,7 @@ type SpeechRequest struct {
 func (r SpeechRequest) validate() error {
 	if !validText(r.Model, maxModelBytes, false) ||
 		!validText(r.Voice, maxVoiceBytes, false) ||
-		!validText(r.Text, maxSpeechTextBytes, false) {
+		!validText(r.Text, MaxSpeechTextBytes, false) {
 		return errors.New("invalid speech request")
 	}
 	return nil

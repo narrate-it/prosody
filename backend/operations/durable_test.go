@@ -110,7 +110,9 @@ type opsFixture struct {
 	svc          *Service
 	workspace    uuid.UUID
 	calls        int
+	audioCalls   int
 	transport    *stubTransport
+	speech       *stubSpeech
 	probe        *stubProbe
 	artifactRoot string
 }
@@ -136,8 +138,11 @@ func newOpsFixture(t *testing.T, lease time.Duration) *opsFixture {
 	f.transport = &stubTransport{calls: &f.calls, fn: func(context.Context) (provider.RewriteResult, error) {
 		return successResult(), nil
 	}}
+	f.speech = &stubSpeech{calls: &f.audioCalls, fn: func(context.Context) (provider.SpeechResult, error) {
+		return speechSuccessResult(), nil
+	}}
 	svc, err := New(Config{
-		DB: db, Store: store, Plan: testPlan(t), Transport: f.transport,
+		DB: db, Store: store, Plan: testPlan(t), Transport: f.transport, Speech: f.speech,
 		KeySource: func(context.Context) (string, error) { return "test-key", nil },
 		Artifacts: artifacts, Probe: f.probe,
 		InstallationID: uuid.Must(uuid.NewV7()), ApplicationID: uuid.Must(uuid.NewV7()),
@@ -155,6 +160,31 @@ func successResult() provider.RewriteResult {
 		Outcome: provider.Outcome{State: provider.ResponseReceived, GenerationID: "gen-1", RequestID: "req-1", PromptTokens: 10, CompletionTokens: 20},
 		Text:    "hello briefing", ChargedTokens: 30, ChargedMicroUSD: 5, ChargeBasis: provider.BasisActual,
 	}
+}
+
+// speechSuccessResult is a hermetic stand-in for a usable mp3 response. The
+// bytes are NOT a real mp3 and never qualify playback; live provider
+// qualification is a separate operator gate.
+func speechSuccessResult() provider.SpeechResult {
+	return provider.SpeechResult{
+		Outcome:     provider.Outcome{State: provider.ResponseReceived, GenerationID: "gen-audio-1", RequestID: "req-audio-1"},
+		Audio:       []byte("fixture-audio-bytes"),
+		ContentType: "audio/mpeg", ChargedMicroUSD: 7, ChargeBasis: provider.BasisReserved,
+	}
+}
+
+func (f *opsFixture) submitAudio(t *testing.T, resource uuid.UUID) Submission {
+	t.Helper()
+	sub, err := f.svc.SubmitAudio(context.Background(), AudioRequest{
+		Workspace: f.workspace, ResourceID: resource, Model: "test-speech-model", Voice: "test-voice",
+		PromptTokens: 32, MaxCompletionTokens: 64,
+		Price:    provider.Price{PromptMicroUSDPerMillion: 100, CompletionMicroUSDPerMillion: 200},
+		Deadline: time.Now().UTC().Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sub
 }
 
 func unknownResult() (provider.RewriteResult, error) {
@@ -198,8 +228,9 @@ func (f *opsFixture) runOne(t *testing.T) (Report, error) {
 // The single-stage paid script journey: submit -> dispatch admission around
 // the stub transport -> durable journal BEFORE transport -> artifact ->
 // completion+publication in ONE transaction -> committed receipt -> published
-// read. This is NOT the full submit-to-listen journey: audio/narrate remains
-// blocked at AMOS #563.
+// read. The audio lane (TestAudioJourneyPublishesAndReads) composes the same
+// paid single-stage pattern; the checkpoint-family plan lane remains blocked
+// at the repo-internal settled admission seam.
 func TestScriptJourneyPublishesAndReads(t *testing.T) {
 	f := newOpsFixture(t, time.Minute)
 	sub := f.submitScript(t)
@@ -250,6 +281,109 @@ func TestScriptJourneyPublishesAndReads(t *testing.T) {
 // succeed provisionally, then AdmitNextStageTxV1 refuses with
 // ErrNextStageUnsupported (AMOS #563). The whole transaction rolls back and a
 // safe retry preserves the original bounds; repeating reaches the same refusal.
+// The single-stage paid audio journey: script publication first, then audio
+// intake bound to the exact published script bytes -> dispatch admission
+// around the stub speech transport -> durable journal BEFORE transport ->
+// artifact -> completion+publication in ONE transaction -> committed receipt
+// -> published audio read. The fixture bytes are NOT a real mp3; live provider
+// and playback qualification remain separate operator gates.
+func TestAudioJourneyPublishesAndReads(t *testing.T) {
+	f := newOpsFixture(t, time.Minute)
+	script := f.submitScript(t)
+	if _, err := f.svc.SubmitAudio(context.Background(), AudioRequest{
+		Workspace: f.workspace, ResourceID: script.Resource.ID, Model: "m", Voice: "v",
+		PromptTokens: 32, MaxCompletionTokens: 64, Deadline: time.Now().UTC().Add(time.Hour),
+	}); !errors.Is(err, ErrUnpublished) {
+		t.Fatal("audio intake admitted before script publication")
+	}
+	if report, err := f.runOne(t); err != nil || report.Outcome != "published" {
+		t.Fatalf("script stage did not publish: %+v %v", report, err)
+	}
+	sub := f.submitAudio(t, script.Resource.ID)
+	if _, err := f.svc.ReadPublishedAudio(context.Background(), f.workspace, script.Resource.ID); !errors.Is(err, ErrUnpublished) {
+		t.Fatal("unpublished audio served before publication")
+	}
+	report, err := f.runOne(t)
+	if err != nil || !report.Processed || report.Kind != KindAudio || report.Outcome != "published" || report.Receipt == nil {
+		t.Fatalf("audio journey did not publish (report=%+v err=%v)", report, err)
+	}
+	r := report.Receipt
+	if r.JobID != sub.Job.ID || r.Action != jobs.ActionExecute || r.FenceToken != 1 ||
+		r.ResourceID != script.Resource.ID || r.Workspace != f.workspace || r.Incarnation != script.Resource.Incarnation ||
+		r.PriorVersion != 4 || r.PublishedVersion != 5 {
+		t.Fatalf("audio receipt facts mismatch: %+v", r)
+	}
+	if snap := f.jobSnapshot(t, sub.Job.ID); snap != "succeeded|1|1|0||false" {
+		t.Fatalf("committed audio journey left unexpected job state %q", snap)
+	}
+	rec, err := f.svc.latestAttempt(context.Background(), sub.Job.ID)
+	if err != nil || rec == nil {
+		t.Fatalf("audio journal missing: %v", err)
+	}
+	if rec.Settlement != "succeeded" || rec.ReceiptJSON == nil || rec.CommittedAt == nil ||
+		rec.ArtifactSHA256 == "" || rec.Outcome != "response_received" || rec.RequestSHA256 != sub.RequestSHA ||
+		string(rec.RequestBytes) != string(sub.RequestBytes) || rec.ChargeBasis != string(provider.BasisReserved) {
+		t.Fatalf("audio journal evidence incomplete: %+v", rec)
+	}
+	if f.audioCalls != 1 || f.calls != 1 {
+		t.Fatalf("expected exactly one speech and one rewrite call, got %d/%d", f.audioCalls, f.calls)
+	}
+	out, err := f.svc.ReadPublishedAudio(context.Background(), f.workspace, script.Resource.ID)
+	if err != nil || string(out.Audio) != "fixture-audio-bytes" || out.Manifest.Kind != provider.KindAudio ||
+		out.Manifest.GenerationID != "gen-audio-1" || !out.PublishedAt.Equal(r.PublishedAt) {
+		t.Fatalf("published audio read mismatch: %+v err=%v", out, err)
+	}
+	if _, err := f.svc.ReadPublishedAudio(context.Background(), uuid.Must(uuid.NewV7()), script.Resource.ID); !errors.Is(err, ErrUnpublished) {
+		t.Fatal("foreign workspace audio read served")
+	}
+	if _, err := f.svc.SubmitAudio(context.Background(), AudioRequest{
+		Workspace: f.workspace, ResourceID: script.Resource.ID, Model: "m", Voice: "v",
+		PromptTokens: 32, MaxCompletionTokens: 64, Deadline: time.Now().UTC().Add(time.Hour),
+	}); !errors.Is(err, ErrUnavailable) {
+		t.Fatal("second audio intake admitted after audio publication")
+	}
+	if report, err := f.runOne(t); err != nil || report.Processed {
+		t.Fatal("idle queue did not report idle")
+	}
+}
+
+// Application-owned chaining: a script intake with an audio intent submits the
+// audio job as a fresh intake ONLY after the script publication's known COMMIT,
+// and the sole worker then publishes the audio on the next claim.
+func TestAudioChainingFromScriptIntake(t *testing.T) {
+	f := newOpsFixture(t, time.Minute)
+	sub, err := f.svc.SubmitScript(context.Background(), ScriptRequest{
+		Workspace: f.workspace, Title: "chained briefing", Model: "test-model", Instructions: "condense",
+		Source: "source material", MaxTokens: 64, PromptTokens: 16,
+		Price:    provider.Price{PromptMicroUSDPerMillion: 100, CompletionMicroUSDPerMillion: 200},
+		Deadline: time.Now().UTC().Add(time.Hour),
+		Audio: &AudioIntent{Model: "test-speech-model", Voice: "test-voice", PromptTokens: 32, MaxCompletionTokens: 64,
+			PromptPriceMicroUSDPerMillion: 100, CompletionPriceMicroUSDPerMillion: 200},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := f.runOne(t)
+	if err != nil || report.Outcome != "published" || report.AudioJob == uuid.Nil {
+		t.Fatalf("script publication did not chain the audio intake: %+v %v", report, err)
+	}
+	if f.audioCalls != 0 {
+		t.Fatal("speech transport called before the audio job was claimed")
+	}
+	audioJobID := report.AudioJob
+	report, err = f.runOne(t)
+	if err != nil || report.Kind != KindAudio || report.Outcome != "published" || report.JobID != audioJobID {
+		t.Fatalf("chained audio job did not publish: %+v %v", report, err)
+	}
+	out, err := f.svc.ReadPublishedAudio(context.Background(), f.workspace, sub.Resource.ID)
+	if err != nil || string(out.Audio) != "fixture-audio-bytes" {
+		t.Fatalf("chained published audio read mismatch: %+v err=%v", out, err)
+	}
+	if f.calls != 1 || f.audioCalls != 1 {
+		t.Fatalf("expected one rewrite and one speech call, got %d/%d", f.calls, f.audioCalls)
+	}
+}
+
 func TestPlanAdvanceRefusesAtSeam(t *testing.T) {
 	f := newOpsFixture(t, time.Minute)
 	ctx := context.Background()

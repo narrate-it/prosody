@@ -50,6 +50,13 @@ type installation struct {
 	RuntimeRole         string                       `json:"runtimeRole"`
 }
 
+// rolesFile is the operator database role custody (passwords never logged).
+type rolesFile struct {
+	Roles map[string]string `json:"roles"`
+	Host  string            `json:"host"`
+	Port  uint16            `json:"port"`
+}
+
 func run() error {
 	root := os.Getenv("PROSODY_PRIVATE")
 	if root == "" {
@@ -62,11 +69,7 @@ func run() error {
 	if err := readJSON(filepath.Join(root, "db", "installation.json"), &inst); err != nil {
 		return fmt.Errorf("installation metadata: %w", err)
 	}
-	var roles struct {
-		Roles map[string]string `json:"roles"`
-		Host  string            `json:"host"`
-		Port  uint16            `json:"port"`
-	}
+	var roles rolesFile
 	if err := readJSON(filepath.Join(root, "db", "roles.json"), &roles); err != nil {
 		return err
 	}
@@ -125,6 +128,27 @@ func run() error {
 		RecoveryKeys: set, CertificatePEM: cert, PrivateKeyPEM: key,
 		DirectoryCursorKey: cursor, EmailSender: sub.Sender,
 	}
+	// Application operations (submit -> generate -> listen) are enabled only
+	// when operator ops.json custody is present; absent config serves the
+	// account graph alone, visibly. The composition installs no schema and adds
+	// no second scheduler (ClaimKinds separates it from the AMOS delivery worker).
+	opsCfg, err := loadOpsConfig(root)
+	if err != nil {
+		return err
+	}
+	if opsCfg != nil {
+		rt, err := openOperations(inst, roles, ca, opsCfg)
+		if err != nil {
+			return fmt.Errorf("operations: %w", err)
+		}
+		defer func() { _ = rt.db.Close() }()
+		cfg.Routes = rt.routes()
+		go rt.runWorker(ctx)
+		fmt.Println("host: application operations worker enabled (prosody.briefing lanes)")
+	} else {
+		fmt.Println("host: application operations disabled (no ops.json custody)")
+	}
+
 	addr := os.Getenv("PROSODY_LISTEN")
 	if addr == "" {
 		addr = ":443"

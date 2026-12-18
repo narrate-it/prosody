@@ -30,13 +30,16 @@ type PlanSpec struct {
 // the paid script-stage dispatch declaration, and the fenced publication
 // declaration. All are immutable comparison metadata, never current authority.
 type Plan struct {
-	self       *Plan
-	checkpoint *work.Registration
-	selection  *queueconsumption.SelectionV1
-	paid       *work.Registration
-	paidDecl   *paiddispatch.DeclarationV1
-	pubDecl    *publicationtx.DeclarationV1
-	delay      time.Duration
+	self         *Plan
+	checkpoint   *work.Registration
+	selection    *queueconsumption.SelectionV1
+	paid         *work.Registration
+	paidDecl     *paiddispatch.DeclarationV1
+	pubDecl      *publicationtx.DeclarationV1
+	audio        *work.Registration
+	audioDecl    *paiddispatch.DeclarationV1
+	audioPubDecl *publicationtx.DeclarationV1
+	delay        time.Duration
 }
 
 // NewPlan freezes the declarations through the public AMOS packages only. It
@@ -102,14 +105,40 @@ func NewPlan(spec PlanSpec) (*Plan, error) {
 	if err != nil {
 		return nil, ErrInvalid
 	}
-	out := &Plan{checkpoint: checkpoint, selection: selection, paid: paid, paidDecl: paidDecl, pubDecl: pubDecl, delay: spec.ContinuationDelay}
+	audio, err := work.NewRegistration(work.Definition{
+		ID: "prosody.briefing.audio", Revision: "v1", PayloadCodec: "job-v1", MaximumAge: time.Hour,
+		Stages: []work.Stage{
+			{ID: "audio", Profile: "openrouter-speech-v1", RequestCodec: "openrouter-speech-v1", ResultCodec: "audio-mpeg-v1", MaximumResultBytes: 64 << 20},
+		},
+	})
+	if err != nil {
+		return nil, ErrInvalid
+	}
+	audioDecl, err := paiddispatch.NewDeclarationV1(audio, "audio")
+	if err != nil {
+		return nil, ErrInvalid
+	}
+	audioPubDecl, err := publicationtx.NewDeclarationV1(publicationtx.Declaration{
+		Table:             ResourceTable,
+		IDColumn:          "id",
+		WorkspaceColumn:   "workspace_id",
+		IncarnationColumn: "incarnation",
+		VersionColumn:     "version",
+		TombstoneColumn:   "tombstoned_at",
+		PublicationColumn: "audio_published_at",
+	})
+	if err != nil {
+		return nil, ErrInvalid
+	}
+	out := &Plan{checkpoint: checkpoint, selection: selection, paid: paid, paidDecl: paidDecl, pubDecl: pubDecl, audio: audio, audioDecl: audioDecl, audioPubDecl: audioPubDecl, delay: spec.ContinuationDelay}
 	out.self = out
 	return out, nil
 }
 
 func (p *Plan) valid() bool {
 	return p != nil && p.self == p && p.checkpoint != nil && p.selection != nil &&
-		p.paid != nil && p.paidDecl != nil && p.pubDecl != nil
+		p.paid != nil && p.paidDecl != nil && p.pubDecl != nil &&
+		p.audio != nil && p.audioDecl != nil && p.audioPubDecl != nil
 }
 
 // CheckpointDigest returns the frozen checkpoint registration digest. A digest
@@ -127,6 +156,14 @@ func (p *Plan) PaidDigest() [32]byte {
 		return [32]byte{}
 	}
 	return p.paid.Digest()
+}
+
+// AudioDigest returns the frozen audio paid registration digest.
+func (p *Plan) AudioDigest() [32]byte {
+	if !p.valid() {
+		return [32]byte{}
+	}
+	return p.audio.Digest()
 }
 
 // ContinuationDelay returns the declared whole-microsecond continuation delay.

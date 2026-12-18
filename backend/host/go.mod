@@ -3,9 +3,12 @@ module github.com/narrate-it/prosody/backend/host
 go 1.27.0
 
 require (
-	github.com/ajent-social/amos v0.0.0-20261217220538-ee25f30144b0
+	github.com/ajent-social/amos v0.0.0-20261218002331-9975526e17cf
 	github.com/google/uuid v1.6.0
+	github.com/jackc/pgx/v5 v5.11.0
 	github.com/narrate-it/prosody/backend/authhost v0.0.0-00010101000000-000000000000
+	github.com/narrate-it/prosody/backend/operations v0.0.0
+	github.com/narrate-it/prosody/backend/provider v0.0.0
 	github.com/narrate-it/prosody/backend/seslink v0.0.0-00010101000000-000000000000
 )
 
@@ -43,7 +46,6 @@ require (
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.29.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
-	github.com/jackc/pgx/v5 v5.11.0 // indirect
 	github.com/jackc/puddle/v2 v2.2.2 // indirect
 	github.com/modelcontextprotocol/go-sdk v1.8.0 // indirect
 	github.com/pb33f/jsonpath v0.8.2 // indirect
@@ -80,5 +82,9 @@ require (
 )
 
 replace github.com/narrate-it/prosody/backend/authhost => ../authhost
+
+replace github.com/narrate-it/prosody/backend/operations => ../operations
+
+replace github.com/narrate-it/prosody/backend/provider => ../provider
 
 replace github.com/narrate-it/prosody/backend/seslink => ../seslink

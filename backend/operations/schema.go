@@ -19,9 +19,14 @@ var schema = []string{
 	 published_at TIMESTAMPTZ,
 	 title TEXT NOT NULL,
 	 script_sha256 TEXT,
+	 audio_sha256 TEXT,
+	 audio_published_at TIMESTAMPTZ,
 	 created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
 	 updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
 	)`,
+	// Existing installations gain the audio lane columns idempotently.
+	`ALTER TABLE public.app_briefing_resources ADD COLUMN IF NOT EXISTS audio_sha256 TEXT`,
+	`ALTER TABLE public.app_briefing_resources ADD COLUMN IF NOT EXISTS audio_published_at TIMESTAMPTZ`,
 	`CREATE TABLE IF NOT EXISTS public.app_paid_attempts (
 	 seq BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 	 attempt_id UUID NOT NULL UNIQUE,
@@ -60,6 +65,14 @@ var schema = []string{
 	 sample_at TIMESTAMPTZ NOT NULL,
 	 recorded_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
 	)`,
+}
+
+// SchemaSQL returns copies of the module-owned DDL statements in apply order.
+// It is operator tooling evidence (for example psql -f against the live
+// database under the installation's owner custody); it grants no authority and
+// performs no SQL. The host runtime never installs or repairs schema.
+func SchemaSQL() []string {
+	return append([]string(nil), schema...)
 }
 
 // ApplySchema installs the module-owned tables idempotently. Each statement is

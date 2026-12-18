@@ -36,6 +36,11 @@ type Config struct {
 	CertificatePEM, PrivateKeyPEM []byte
 	DirectoryCursorKey            []byte
 	EmailSender                   *ses.Sender
+	// Routes mounts application-owned business routes alongside the native
+	// account/issuer graph. RequireSession routes are wrapped by the native
+	// session + CSRF middleware; the handlers own their own application
+	// authority. This grants no native person, session or workspace authority.
+	Routes []apphost.ProductionRoute
 }
 
 var ErrConfiguration = errors.New("prosody account host configuration unavailable")
@@ -74,6 +79,7 @@ func productionConfig(c Config) apphost.ProductionConfig {
 		// dead-end. A valid pending flow still resumes /oauth/consent through the
 		// issuer continuation; this policy only bounds the non-resumable fallback.
 		AuthReturnPolicy: &authpassword.ReturnPolicy{Default: "/", Allowed: []string{"/"}},
+		Routes:           append([]apphost.ProductionRoute(nil), c.Routes...),
 	}
 }
 

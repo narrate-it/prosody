@@ -39,9 +39,9 @@ func finiteMicro(v time.Time) bool {
 // declared publication-column contract. A missing, foreign-workspace,
 // tombstoned, unpublished or content-less row refuses uniformly with
 // ErrUnpublished without disclosing which case held; corrupted artifact bytes
-// refuse, never serve. Audio/media reads are NOT composed: the narrate stage
-// that would produce them is blocked at AMOS #563, and the native
-// feed/media closure (internal/consumptionresources) is not importable.
+// refuse, never serve. The native feed/media closure
+// (internal/consumptionresources) is not importable; this is the
+// application-owned read against the same declared column contract.
 func (s *Service) ReadPublished(ctx context.Context, workspace, resourceID uuid.UUID) (PublishedBriefing, error) {
 	if ctx == nil || workspace == uuid.Nil || resourceID == uuid.Nil {
 		return PublishedBriefing{}, ErrInvalid
@@ -67,6 +67,57 @@ func (s *Service) ReadPublished(ctx context.Context, workspace, resourceID uuid.
 		return PublishedBriefing{}, ErrUnpublished
 	}
 	out.Script = data
+	out.Manifest = manifest
+	return out, nil
+}
+
+// PublishedAudio is one published human audio read: the verified durable mp3
+// bytes bound to the manifest accounting evidence and the audio publication
+// row fact. It is served only after the audio publication transaction's known
+// COMMIT made the row visible; it is not a native feed/media closure response.
+// Codec/duration playback acceptance on a device remains a separate gate.
+type PublishedAudio struct {
+	ResourceID  uuid.UUID
+	Workspace   uuid.UUID
+	Incarnation uuid.UUID
+	Version     int64
+	Title       string
+	PublishedAt time.Time
+	Audio       []byte
+	Manifest    provider.Manifest
+}
+
+// ReadPublishedAudio serves the application-owned published audio read against
+// the declared audio publication-column contract. The same uniform refusal
+// applies: missing, foreign-workspace, tombstoned, audio-unpublished or
+// content-less rows refuse with ErrUnpublished; corrupted artifact bytes
+// refuse, never serve. The script publication must also be visible: audio is
+// only ever published after the script it speaks.
+func (s *Service) ReadPublishedAudio(ctx context.Context, workspace, resourceID uuid.UUID) (PublishedAudio, error) {
+	if ctx == nil || workspace == uuid.Nil || resourceID == uuid.Nil {
+		return PublishedAudio{}, ErrInvalid
+	}
+	var out PublishedAudio
+	var tombstone, published, audioPublished sql.NullTime
+	var audio sql.NullString
+	err := s.db.QueryRowContext(ctx, `SELECT id, workspace_id, incarnation, version, title, tombstoned_at, published_at, audio_published_at, audio_sha256
+	 FROM public.app_briefing_resources WHERE id=$1 AND workspace_id=$2`, resourceID, workspace).
+		Scan(&out.ResourceID, &out.Workspace, &out.Incarnation, &out.Version, &out.Title, &tombstone, &published, &audioPublished, &audio)
+	if errors.Is(err, sql.ErrNoRows) {
+		return PublishedAudio{}, ErrUnpublished
+	}
+	if err != nil {
+		return PublishedAudio{}, err
+	}
+	if tombstone.Valid || !published.Valid || !audioPublished.Valid || !finiteMicro(audioPublished.Time) || !audio.Valid || audio.String == "" {
+		return PublishedAudio{}, ErrUnpublished
+	}
+	out.PublishedAt = audioPublished.Time.UTC()
+	data, manifest, err := s.artifacts.Get(ctx, provider.KindAudio, audio.String)
+	if err != nil {
+		return PublishedAudio{}, ErrUnpublished
+	}
+	out.Audio = data
 	out.Manifest = manifest
 	return out, nil
 }

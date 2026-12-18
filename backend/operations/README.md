@@ -1,65 +1,61 @@
-# Prosody application operations composition (SERVICE-PLAN step 2)
+# Prosody application operations composition (SERVICE-PLAN steps 2/5/6)
 
-Application-owned composition of the submit -> generate -> listen groundwork
+Application-owned composition of the submit -> generate -> listen pipeline
 against the landed AMOS public B/C surface at **exact revision
-`9a44fad1d132e2527317946e4dfe4aa295e121d0`** (main, 2026-12-17):
+`9975526e17cfe5ca53c18aa3710e9207f6357638`** (main, 2026-12-17, #563 merged):
 
 - `app/queueconsumption` (#571): seven-table continuation declaration +
   same-transaction witness consumption (provisional completion facts only).
-- `app/workresolve` (#575): claim-bound stage continuation and the fail-closed
-  `AdmitNextStageTxV1` seam.
+- `app/workresolve` (#575 + #563): claim-bound stage continuation, the
+  fail-closed provisional `AdmitNextStageTxV1` seam, and the NEW settled origin
+  `ContinueSettledStageTxV1` carrying a genuine native next-stage admission.
 - `app/paiddispatch` (#574): Execute-only external-effect dispatch admission,
   settlement-only reconciliation under the ORIGINAL journaled identity, one-use
   succeeded/UNKNOWN/no-effect settlements.
 - `app/publicationtx` (#576): completion FIRST, then fenced publication UPDATE,
   in ONE borrowed transaction; `StageReadyReceiptV1`.
 - `backend/provider` (#86, prosody main): the application-owned BYOK OpenRouter
-  transport, budget ledger and durable artifact store this composition wraps.
+  transport (rewrite + speech), budget ledger and durable artifact store this
+  composition wraps.
 
 No AMOS internal import, no private authority table, no second scheduler, no
 alternate settlement path. The pinned `backend/authhost` adapter's AMOS pin is
-NOT migrated; this module composes against 9a44fad1 explicitly through its own
-workspace (below).
+NOT migrated by this module; this module composes against 9975526e explicitly
+through its own workspace (below).
 
-## The one remaining dependency: AMOS #563 (fail-visible)
+## What #563 changed here (fail-visible, not coasted)
 
-`workresolve.AdmitNextStageTxV1` ALWAYS refuses `ErrNextStageUnsupported` at the
-pinned revision: the native queue-COMMIT marker/finality/recovery owner and
-next-stage journal admission are the OPEN AMOS draft **#563**. This composition:
+AMOS #563 landed the native queue-COMMIT marker/finality/recovery owner, the
+sole-Worker continuation settlement, and next-stage journal admission. At this
+pin `AdmitNextStageTxV1` ADMITS for a genuine settled handle from
+`ContinueSettledStageTxV1` (verified higher-fence observation of an
+already-settled continuation). **But the settled admission handle is minted
+only inside AMOS**: the public settled constructor's signature carries the
+repo-internal `internal/applicationwork.RecordNextStageAdmissionV1` type, which
+external modules cannot construct (see the AMOS qualification record
+`docs/evidence/native-continuation-admission-local-20261217.md`, "Remaining
+work"). The provisional `ContinueStageTxV1` origin still fail-closes
+`ErrNextStageUnsupported` BY DESIGN.
 
-- composes the plan lane (`prosody.briefing.plan`) up to exactly that seam:
-  guarded continuation write + one-use witness consumption + app-declared
-  same-transaction checkpoint write, then the admission refusal;
-- returns `ErrStageAdvanceBlocked` (wraps `workresolve.ErrNextStageUnsupported`,
-  `errors.Is` matches both), rolls back the WHOLE borrowed transaction
-  (continuation AND checkpoint), and reports a safe retry that adds nothing
-  beyond the claim's own fence/attempt advance;
-- never fakes stage progress, never substitutes a generic queue settlement for
-  the missing native admission, and treats an unexpected admission SUCCESS as
-  a fail-closed error requiring review (the composition must be revisited when
-  #563 lands, not coasted).
+Therefore the checkpoint-family `prosody.briefing.plan` lane still refuses with
+`ErrStageAdvanceBlocked` (wraps `workresolve.ErrNextStageUnsupported`), rolls
+back the WHOLE borrowed transaction (continuation AND checkpoint), and reports
+a safe retry. It never fakes stage progress and never substitutes a generic
+settlement for the native admission. A supported checkpoint-family advance
+requires a public settled-admission handoff and a reviewed revisit.
 
-### Precise #563 dependency map
+## The submit -> generate -> listen journey (paid single-stage lanes)
 
-| Blocked until #563 | Composed today (provisional until caller-known COMMIT) |
-| --- | --- |
-| Second-stage advancement (`plan` -> `narrate`) | Submit intake + frozen declarations (checkpoint selection, paid stage, publication) |
-| Native queue-COMMIT marker / finality (F) proof | Guarded continuation + witness consumption facts |
-| Record-family Worker Resolve / settlement | Paid dispatch admission around the budgeted BYOK transport |
-| Durable native checkpoint/continuation receipts | App-owned durable settlement journal (identity BEFORE transport) |
-| Narrate/audio stage, published media reads | One-use UNKNOWN settlement; same-identity Reconcile (no-effect / stay-UNKNOWN / artifact recovery) |
-| Full submit -> generate -> listen journey | Completion + fenced publication transaction; committed receipt journal; published script read |
+The joint journey does NOT need the checkpoint-family next-stage admission. It
+is composed from two paid single-stage lanes, each using the exact reviewed
+`paiddispatch` + `publicationtx` pattern (one original dispatch identity, one
+settlement atomic with publication):
 
-A full end-to-end submit-to-listen journey is NOT claimed and is not possible
-until #563 lands.
-
-## Lanes
-
-**`prosody.briefing.script`** (external effect, paid): `SubmitScript` creates an
-unpublished resource row and enqueues one job whose payload carries the exact
-canonical request bytes (base64: the queue's jsonb re-formats raw JSON, so only
-a string encoding keeps the admission digest byte-stable). The sole-worker
-`RunOne`:
+**`prosody.briefing.script`** (external effect, paid rewrite): `SubmitScript`
+creates an unpublished resource row and enqueues one job whose payload carries
+the exact canonical request bytes (base64: the queue's jsonb re-formats raw
+JSON, so only a string encoding keeps the admission digest byte-stable). The
+sole-worker `RunOne`:
 
 1. locks the lease and samples the DB clock in a borrowed transaction;
 2. admits ONE original dispatch (`AdmitDispatchTxV1`, Execute-only,
@@ -79,7 +75,20 @@ a string encoding keeps the admission digest byte-stable). The sole-worker
 8. on complete-but-unusable output: KNOWN failure, legacy generic terminal
    settlement, journal evidence kept.
 
-A Reconcile claim rebinds the ORIGINAL journaled attempt
+**`prosody.briefing.audio`** (external effect, paid speech/mp3): the SAME
+composition around `provider.Synthesize`. `SubmitAudio` binds the exact
+verified PUBLISHED script bytes (refuses before script publication, after audio
+publication, or on a tombstoned/foreign row) and fences at the observed row
+version; its publication declares the app-owned `audio_published_at` column and
+requires the script publication first. Speech reports no token usage, so the
+full conservative reservation is always charged. A script intake may declare an
+`AudioIntent`; the sole worker then submits the audio job as a FRESH application
+intake ONLY AFTER the script publication's known COMMIT (application-owned
+chaining of two single-stage paid jobs — NOT a checkpoint-family stage advance
+and NOT a native next-stage admission). A chaining failure never unpublishes the
+script; the manual audio intake remains available.
+
+A Reconcile claim on either lane rebinds the ORIGINAL journaled attempt
 (`AdmitReconciliationTxV1` recomputes the canonical digest from the journaled
 bytes; a mismatch refuses). A durable journaled artifact publishes under the
 original identity with NO second paid call (crash recovery). Otherwise a free
@@ -90,25 +99,22 @@ the same identity until the reconciliation budget routes to manual review. A
 fresh Execute after a committed no-effect admits a NEW original identity; a
 prior may-have-acted attempt is never re-dispatched blindly.
 
-**`prosody.briefing.plan`** (local checkpoint family): `SubmitPlan` enqueues the
-stage-zero plan job; `RunOne` composes `ContinueStageTxV1` + `FactsV1` +
-app-declared checkpoint write + `AdmitNextStageTxV1` and refuses at the seam as
-above. The checkpoint selection is local-only (zero external effects) exactly
-as the seven-table family requires; the paid stage is a separate registration.
-
-**Read path**: `ReadPublished` serves verified durable script bytes only for
-rows whose declared publication column is non-NULL, tombstone-free, finite
-whole-microsecond UTC, workspace-scoped; missing/foreign/tombstoned/unpublished/
-corrupt cases refuse uniformly with `ErrUnpublished`. This is the
-application-owned read against the same publication-column contract; the
-native feed/media closure (`internal/consumptionresources`, #572) is internal
-and NOT composed here. Audio reads await the blocked narrate stage.
+**Read path**: `ReadPublished` / `ReadPublishedAudio` serve verified durable
+script/mp3 bytes only for rows whose declared publication column is non-NULL,
+tombstone-free, finite whole-microsecond UTC, workspace-scoped; missing/foreign/
+tombstoned/unpublished/corrupt cases refuse uniformly with `ErrUnpublished`.
+These are application-owned reads against the same publication-column contract;
+the native feed/media closure (`internal/consumptionresources`, #572) is
+internal and NOT composed here. On-device playback acceptance is a separate
+gate.
 
 ## Ownership boundaries
 
-- Tables `app_briefing_resources`, `app_paid_attempts`, `app_stage_checkpoints`
-  are application-owned (`ApplySchema`); no AMOS table, grant, role or authority
-  is installed. The jobs fragment stays operator/AMOS-owned.
+- Tables `app_briefing_resources` (incl. `audio_sha256`/`audio_published_at`),
+  `app_paid_attempts`, `app_stage_checkpoints` are application-owned
+  (`ApplySchema`); no AMOS table, grant, role or authority is installed. The jobs
+  fragment stays operator/AMOS-owned. `SchemaSQL()` exposes the DDL for operator
+  tooling; the host runtime never installs or repairs schema.
 - `RunOne` claims at most one job per call through the public repository; the
   caller drives repetition. `jobs.Worker.RunOne` is deliberately not used for
   settled paths: its unconditional post-consumer `Resolve` conflicts with
@@ -122,13 +128,13 @@ and NOT composed here. Audio reads await the blocked narrate stage.
 
 ## Reproducing verification
 
-The module pins `github.com/ajent-social/amos v0.0.0-20261217194540-9a44fad1d132`,
-resolved through a local workspace replace (the revision is fetched, not
-published). From a fresh clone:
+The module pins `github.com/ajent-social/amos v0.0.0-20261218002331-9975526e17cf`,
+resolved through a local workspace (the revision is fetched, not published).
+From a fresh clone:
 
-1. Fetch the exact source into `.local/amos-9a44fad1`
-   (`gh api repos/ajent-social/AMOS/tarball/9a44fad1d132e2527317946e4dfe4aa295e121d0`,
-   extract with `--strip-components=1`).
+1. Fetch the exact source into `.local/amos-9975526e`
+   (`git -C <AMOS clone> archive 9975526e17cfe5ca53c18aa3710e9207f6357638`,
+   extract into that directory).
 2. Create `.local/operations.work`:
 
    ```
@@ -136,17 +142,16 @@ published). From a fresh clone:
 
    use (
    	../backend/operations
-   	./amos-9a44fad1
+   	../backend/provider
+   	./amos-9975526e
    )
-
-   replace github.com/ajent-social/amos v0.0.0-20261217194540-9a44fad1d132 => ./amos-9a44fad1
    ```
 
 3. In `backend/operations` with ABSOLUTE `GOWORK`,
-   `GOPRIVATE='github.com/ajent-social/*' GOTOOLCHAIN=go1.27.0`:
-   `go test ./...` (hermetic), `go vet ./...`, `golangci-lint run ./...`.
+   `GOPRIVATE='github.com/ajent-social/*' GOTOOLCHAIN=local`:
+   `go test ./...` (hermetic), `go vet ./...`.
    `go list -m -f '{{.Dir}}' github.com/ajent-social/amos` must show the local
-   `.local/amos-9a44fad1` dir.
+   `.local/amos-9975526e` dir.
 4. Real-DB suite: set `PROSODY_OPERATIONS_TEST_DATABASE_URL` to a disposable
    PostgreSQL server whose role may CREATE/DROP DATABASE; each test creates and
    drops its own database, applies the pinned checkout's jobs fragment plus
@@ -156,4 +161,4 @@ published). From a fresh clone:
 
 Executed verification is recorded in the pull request. It is local
 composition evidence, not native runtime acceptance, not deployment, and not
-the joint submit-to-listen journey (step 6), which remains blocked at #563.
+on-device playback acceptance.

@@ -288,7 +288,7 @@ func TestSynthesizeRefusesInvalidRequestsBeforeTransport(t *testing.T) {
 		{Model: "m", Voice: "", Text: "t"},
 		{Model: "m", Voice: "v", Text: "  "},
 		{Model: "m", Voice: "v", Text: string([]byte{0xff})},
-		{Model: "m", Voice: "v", Text: strings.Repeat("x", maxSpeechTextBytes+1)},
+		{Model: "m", Voice: "v", Text: strings.Repeat("x", MaxSpeechTextBytes+1)},
 	}
 	for i, r := range bad {
 		out, err := c.Synthesize(context.Background(), fixtureKey, r)

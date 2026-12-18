@@ -26,14 +26,15 @@ func testPlan(t *testing.T) *Plan {
 
 func TestNewPlanFreezesDeclarations(t *testing.T) {
 	p := testPlan(t)
-	if p.CheckpointDigest() == ([32]byte{}) || p.PaidDigest() == ([32]byte{}) || p.CheckpointDigest() == p.PaidDigest() {
+	if p.CheckpointDigest() == ([32]byte{}) || p.PaidDigest() == ([32]byte{}) || p.AudioDigest() == ([32]byte{}) ||
+		p.CheckpointDigest() == p.PaidDigest() || p.PaidDigest() == p.AudioDigest() || p.CheckpointDigest() == p.AudioDigest() {
 		t.Fatal("frozen registration digests missing or conflated")
 	}
 	if p.ContinuationDelay() != time.Millisecond {
 		t.Fatal("declared delay not disclosed")
 	}
 	again := testPlan(t)
-	if again.CheckpointDigest() != p.CheckpointDigest() || again.PaidDigest() != p.PaidDigest() {
+	if again.CheckpointDigest() != p.CheckpointDigest() || again.PaidDigest() != p.PaidDigest() || again.AudioDigest() != p.AudioDigest() {
 		t.Fatal("identical declarations produced different digests")
 	}
 	copied := *p
@@ -41,7 +42,7 @@ func TestNewPlanFreezesDeclarations(t *testing.T) {
 		t.Fatal("copied plan accepted as the frozen original")
 	}
 	var missing *Plan
-	if missing.valid() || missing.CheckpointDigest() != ([32]byte{}) || missing.ContinuationDelay() != 0 {
+	if missing.valid() || missing.CheckpointDigest() != ([32]byte{}) || missing.AudioDigest() != ([32]byte{}) || missing.ContinuationDelay() != 0 {
 		t.Fatal("nil plan disclosed metadata")
 	}
 }
@@ -71,6 +72,9 @@ func validConfig(t *testing.T) Config {
 		Transport: &stubTransport{fn: func(context.Context) (provider.RewriteResult, error) {
 			return provider.RewriteResult{}, nil
 		}},
+		Speech: &stubSpeech{fn: func(context.Context) (provider.SpeechResult, error) {
+			return provider.SpeechResult{}, nil
+		}},
 		KeySource: func(context.Context) (string, error) { return "test-key", nil },
 		Artifacts: store, InstallationID: uuid.Must(uuid.NewV7()), ApplicationID: uuid.Must(uuid.NewV7()),
 		Owner: "ops-worker", Lease: time.Minute,
@@ -84,6 +88,7 @@ func TestNewRefusesInvalidConfig(t *testing.T) {
 		"nil-store":      func(c *Config) { c.Store = nil },
 		"nil-plan":       func(c *Config) { c.Plan = nil },
 		"nil-transport":  func(c *Config) { c.Transport = nil },
+		"nil-speech":     func(c *Config) { c.Speech = nil },
 		"nil-keysource":  func(c *Config) { c.KeySource = nil },
 		"nil-artifacts":  func(c *Config) { c.Artifacts = nil },
 		"nil-install":    func(c *Config) { c.InstallationID = uuid.Nil },
@@ -283,6 +288,20 @@ type stubTransport struct {
 }
 
 func (s *stubTransport) Rewrite(ctx context.Context, _ string, _ provider.RewriteRequest, _ provider.Admission) (provider.RewriteResult, error) {
+	if s.calls != nil {
+		(*s.calls)++
+	}
+	return s.fn(ctx)
+}
+
+// stubSpeech is a hermetic stand-in for the paid speech transport. It never
+// qualifies the live provider; live qualification is a separate operator gate.
+type stubSpeech struct {
+	fn    func(context.Context) (provider.SpeechResult, error)
+	calls *int
+}
+
+func (s *stubSpeech) Synthesize(ctx context.Context, _ string, _ provider.SpeechRequest, _ provider.Admission) (provider.SpeechResult, error) {
 	if s.calls != nil {
 		(*s.calls)++
 	}
