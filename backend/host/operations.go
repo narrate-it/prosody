@@ -108,7 +108,7 @@ func loadOpsConfig(root string) (*opsConfig, error) {
 }
 
 // openOperations binds the application operations composition to a dedicated
-// runtime-role pool (verified TLS), the budgeted BYOK provider, the durable
+// operations-role pool (verified TLS), the budgeted BYOK provider, the durable
 // artifact store and the sole-worker service. It installs no schema and grants
 // no authority; the operator applies the app schema and grants separately.
 func openOperations(inst installation, roles rolesFile, ca []byte, cfg *opsConfig) (*operationsRuntime, error) {
@@ -116,8 +116,12 @@ func openOperations(inst installation, roles rolesFile, ca []byte, cfg *opsConfi
 	// AMOS native readiness pins the runtime role's grant inventory exactly, so
 	// app-table grants on it would refuse host startup. The operations role holds
 	// only the app lanes' queue/app-table grants plus SELECT for workspace scoping.
+	// The owner/app role is also refused (least privilege: it needs no app grants).
 	if cfg.OperationsRole == inst.RuntimeRole {
 		return nil, errors.New("operations: operationsRole must differ from the issuer runtime role")
+	}
+	if cfg.OperationsRole == cfg.AppRole {
+		return nil, errors.New("operations: operationsRole must differ from the owner/app role")
 	}
 	password, ok := roles.Roles[cfg.OperationsRole]
 	if !ok || password == "" {

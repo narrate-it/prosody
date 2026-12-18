@@ -156,13 +156,21 @@ func TestOpenOperationsRefusesRuntimeRole(t *testing.T) {
 	inst.Scope.EnvironmentID = uuid.Must(uuid.NewV7()).String()
 	roles := rolesFile{Roles: map[string]string{"prosody_runtime": "x"}, Host: "localhost", Port: 5432}
 	cfg := &opsConfig{OperationsRole: "prosody_runtime", BudgetTokens: 1, BudgetCostMicroUSD: 1, NativeRole: "n", AppRole: "a", WorkerOwner: "w", OpenRouterKeyFile: "/k", ArtifactsDir: t.TempDir()}
-	if _, err := openOperations(inst, roles, nil, cfg); err == nil {
-		t.Fatal("openOperations accepted the issuer runtime role for operations")
+	// Assert the SPECIFIC guard refusal (not a later CA/storage error), so removing
+	// the role guard is actually caught even though ca is nil here.
+	_, err := openOperations(inst, roles, nil, cfg)
+	if err == nil || !strings.Contains(err.Error(), "must differ from the issuer runtime role") {
+		t.Fatalf("expected the runtime-role guard refusal, got %v", err)
 	}
-	// A dedicated role with no custody password is also refused (before storage).
+	// The owner/app role is also refused (defense in depth: least privilege).
+	cfg.OperationsRole = "a"
+	if _, err := openOperations(inst, roles, nil, cfg); err == nil || !strings.Contains(err.Error(), "must differ") {
+		t.Fatalf("expected the app-role guard refusal, got %v", err)
+	}
+	// A dedicated role with no custody password is refused (before storage).
 	cfg.OperationsRole = "prosody_operations"
-	if _, err := openOperations(inst, roles, nil, cfg); err == nil {
-		t.Fatal("openOperations accepted a dedicated role with no custody password")
+	if _, err := openOperations(inst, roles, nil, cfg); err == nil || !strings.Contains(err.Error(), "no custody password") {
+		t.Fatalf("expected the missing-password refusal, got %v", err)
 	}
 }
 
