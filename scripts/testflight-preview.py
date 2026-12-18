@@ -360,6 +360,10 @@ def signing_profile(team, keychain):
             continue
         profile = plistlib.loads(r.stdout)
         ent = profile.get('Entitlements', {})
+        domains = ent.get('com.apple.developer.associated-domains', [])
+        required = {'applinks:api.prosody.chat', 'webcredentials:api.prosody.chat'}
+        if domains != '*' and not (isinstance(domains, list) and ('*' in domains or required.issubset(domains))):
+            continue
         certs = [hashlib.sha1(x).hexdigest().upper() for x in profile.get('DeveloperCertificates', [])]
         if (ent.get('application-identifier') == team + '.' + BUNDLE and identities[0] in certs
                 and profile.get('TeamIdentifier') == [team] and ent.get('get-task-allow') is False
@@ -367,7 +371,7 @@ def signing_profile(team, keychain):
                 and profile['ExpirationDate'] > datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)):
             matches.append(profile)
     if len(matches) != 1 or not re.fullmatch(r'[0-9a-fA-F-]{36}', matches[0]['UUID']):
-        raise Blocked('Expected one current matching App Store profile')
+        raise Blocked('Expected one current matching App Store profile with Associated Domains')
     return identities[0], matches[0]['UUID']
 
 

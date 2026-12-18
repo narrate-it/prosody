@@ -241,14 +241,15 @@ class Tests(unittest.TestCase):
         team = 'KLMNOPQRST'
         base = {'UUID': '11111111-2222-3333-4444-555555555555', 'TeamIdentifier': [team],
                 'DeveloperCertificates': [cert], 'ExpirationDate': datetime.datetime(2099, 1, 1),
-                'Entitlements': {'application-identifier': team + '.' + p.BUNDLE, 'get-task-allow': False}}
+                'Entitlements': {'application-identifier': team + '.' + p.BUNDLE, 'get-task-allow': False,
+                                 'com.apple.developer.associated-domains': ['*']}}
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
             profiles = home / 'Library/Developer/Xcode/UserData/Provisioning Profiles'
             profiles.mkdir(parents=True)
             (profiles / 'one.mobileprovision').touch()
             identity = '  1) ' + digest + ' "Apple Distribution: Example (' + team + ')"'
-            for change in ['valid', 'team', 'expired', 'development', 'certificate', 'devices', 'enterprise']:
+            for change in ['valid', 'team', 'expired', 'development', 'certificate', 'devices', 'enterprise', 'domains']:
                 value = copy.deepcopy(base)
                 if change == 'team':
                     value['TeamIdentifier'] = ['OTHERTEAM1']
@@ -260,6 +261,8 @@ class Tests(unittest.TestCase):
                     value['DeveloperCertificates'] = [b'OTHER_CERTIFICATE']
                 elif change == 'devices':
                     value['ProvisionedDevices'] = ['SYNTHETIC_DEVICE']
+                elif change == 'domains':
+                    del value['Entitlements']['com.apple.developer.associated-domains']
                 elif change == 'enterprise':
                     value['ProvisionsAllDevices'] = True
                 result = subprocess.CompletedProcess([], 0, plistlib.dumps(value), b'')

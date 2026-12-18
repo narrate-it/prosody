@@ -1,8 +1,19 @@
 # Mobile wired to the live briefing operations (sign-in + submit + listen)
 
-Status: source landed on `feat/mobile-live-operations`; hermetic suite green;
-server-side live integration PASS (`integration/briefingslive/result.json`).
-No iOS device acceptance is claimed by this document.
+Build 46 used pasted links. Its qualification below applies only to that build.
+The email code and passkey changes are pending issuer rollout and device acceptance.
+
+## Release prerequisites
+
+- Pin the reviewed issuer revision with code confirmation and exact GET support for
+  `/.well-known/apple-app-site-association` before releasing the client.
+- Configure `PROSODY_IOS_APP_PREFIX` on the host from the signed application
+  identifier prefix. Verify the public association response matches the app,
+  allows only `/magic-link` for links and includes web credentials.
+- Use a distribution profile with Associated Domains on the approved macOS
+  runner. Test with an existing passkey. Enrollment remains account-managed.
+- The issuer limits codes to five attempts and ten minutes. A restart loses
+  pending codes. The original email link remains valid until used or expired.
 
 ## What the app now does (full-service build)
 
@@ -10,10 +21,11 @@ The production entry point `BriefingsApp` (`mobile/lib/main.dart`) composes the
 LIVE session-protected briefing operations against `https://api.prosody.chat`:
 
 - **Sign-in** (`BriefingsSession`, `mobile/lib/data/briefings_session.dart`):
-  native passwordless magic-link. `POST /magic-link {email}` (Origin) -> `202` +
-  `__Host-amos_magic_<challenge>` flow cookie; the person pastes the emailed link
-  back into the app; `POST /magic-link/confirm {challenge_id, token,
-  confirm_different_device:true}` -> `200` + `__Host-amos_session` cookie, which
+  `POST /magic-link` establishes a challenge and a device cookie. AutoFill
+  or manual entry of six digits submits the code to `/magic-link/confirm`.
+  A tapped associated link requires the matching pending Keychain record.
+  Existing passkeys use the issuer's login begin and finish endpoints.
+  Both methods return a session cookie, which
   is persisted in a bounded Keychain slot named by the exact origin binding and
   restored only after a live `GET /briefings/session` validation. Sign-out clears
   local access first, then best-effort `POST /signout`.
@@ -44,8 +56,7 @@ The native `/briefings/*` routes are `RequireSession` (AMOS native
 `NativeSession` issues an opaque Bearer token for `/prosody/v1/*`, which the live
 issuer answers with `404` (the B/C feed pipeline is not the operations surface).
 A Bearer token cannot authenticate to the cookie-protected operations, so the
-full-service build signs in with the native magic-link cookie flow — the only
-supported path that yields operations access.
+full-service build uses the native issuer cookie session.
 
 Preserved intact:
 - `NativeSession` (PKCE) and its dedicated unit/recovery tests.
@@ -86,9 +97,10 @@ pause stays paused. Existing visual/queue/decoder tests remain green.
 ## Exact on-device acceptance steps (NOT claimed here)
 
 1. Install the full-service TestFlight build (service=full binding).
-2. Sign in: enter the account email -> "Email me a link" -> copy the emailed
-   `https://api.prosody.chat/magic-link?…` link -> paste -> Continue. Verify the
-   session restores across relaunch and sign-out clears it.
+2. Request an email code and use AutoFill. Verify the inbox opens without a
+   browser or extra tap. Check manual entry, incorrect code, resend, restoration
+   after relaunch and sign-out. Repeat with a tapped email link after closing the
+   app and with an existing passkey. Check cancellation leaves email available.
 3. Submit a briefing (title + text + optional instructions, audio on). Observe
    "Preparing…" then "Ready to listen" once the sole worker publishes.
 4. Tap to listen: the private mp3 plays; play to completion; scrub; skip.
