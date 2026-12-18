@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ajent-social/amos/app"
 	"github.com/ajent-social/amos/jobs/sqlstore"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -118,6 +119,59 @@ func newHostOpsDB(t *testing.T) (*sql.DB, *sqlstore.Store) {
 		t.Fatal(err)
 	}
 	return db, store
+}
+
+// Regression (deployment-discovered): AMOS reserves the /api root (and others),
+// so business routes under /api are rejected by NewProduction. The operations
+// routes must register against the real AMOS router. This catches a reserved or
+// conflicting pattern without a full native fixture.
+func TestOperationsRoutesRegisterAgainstAMOSRouter(t *testing.T) {
+	application, err := app.New(app.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := &operationsRuntime{}
+	routes := rt.routes()
+	if len(routes) != 5 {
+		t.Fatalf("expected 5 operations routes, got %d", len(routes))
+	}
+	for _, route := range routes {
+		if !route.RequireSession {
+			t.Fatalf("route %s %s is not session-protected", route.Method, route.Pattern)
+		}
+		if err := application.RegisterBusinessRoute(route.Method, route.Pattern, route.Handler); err != nil {
+			t.Fatalf("route %s %s rejected by the AMOS router: %v", route.Method, route.Pattern, err)
+		}
+	}
+}
+
+// Regression (deployment-discovered): AMOS native readiness pins the issuer
+// runtime role's grant inventory exactly, so operations must use a DEDICATED
+// role. openOperations refuses an operationsRole equal to the runtime role
+// before touching storage.
+func TestOpenOperationsRefusesRuntimeRole(t *testing.T) {
+	inst := installation{RuntimeRole: "prosody_runtime"}
+	inst.Scope.InstallationID = uuid.Must(uuid.NewV7()).String()
+	inst.Scope.ApplicationID = uuid.Must(uuid.NewV7()).String()
+	inst.Scope.EnvironmentID = uuid.Must(uuid.NewV7()).String()
+	roles := rolesFile{Roles: map[string]string{"prosody_runtime": "x"}, Host: "localhost", Port: 5432}
+	cfg := &opsConfig{OperationsRole: "prosody_runtime", BudgetTokens: 1, BudgetCostMicroUSD: 1, NativeRole: "n", AppRole: "a", WorkerOwner: "w", OpenRouterKeyFile: "/k", ArtifactsDir: t.TempDir()}
+	// Assert the SPECIFIC guard refusal (not a later CA/storage error), so removing
+	// the role guard is actually caught even though ca is nil here.
+	_, err := openOperations(inst, roles, nil, cfg)
+	if err == nil || !strings.Contains(err.Error(), "must differ from the issuer runtime role") {
+		t.Fatalf("expected the runtime-role guard refusal, got %v", err)
+	}
+	// The owner/app role is also refused (defense in depth: least privilege).
+	cfg.OperationsRole = "a"
+	if _, err := openOperations(inst, roles, nil, cfg); err == nil || !strings.Contains(err.Error(), "must differ") {
+		t.Fatalf("expected the app-role guard refusal, got %v", err)
+	}
+	// A dedicated role with no custody password is refused (before storage).
+	cfg.OperationsRole = "prosody_operations"
+	if _, err := openOperations(inst, roles, nil, cfg); err == nil || !strings.Contains(err.Error(), "no custody password") {
+		t.Fatalf("expected the missing-password refusal, got %v", err)
+	}
 }
 
 func TestHostWorkerProcessesUnderCancelOnlyContext(t *testing.T) {

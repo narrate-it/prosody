@@ -6,6 +6,7 @@
   "continuationDelayMilliseconds": 1000,
   "nativeRole": "prosody_runtime",
   "appRole": "prosody_owner",
+  "operationsRole": "prosody_operations",
   "workerOwner": "prosody-operations-worker",
   "openRouterKeyFile": "/var/lib/prosody-custody/openrouter.key",
   "artifactsDir": "/var/lib/prosody-custody/artifacts",

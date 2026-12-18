@@ -37,15 +37,15 @@ enabled`.
 1. Sign in (existing qualification account, credential): `POST /auth` with
    `Origin: https://api.prosody.chat` and JSON `{email,password}` → `303`, sets
    `__Host-amos_session` cookie (cookie jar).
-2. `GET /api/briefings/session` (cookie) → `{csrf, workspace_id, person_id}`.
-3. `POST /api/briefings/submit` (cookie + `X-CSRF-Token` + `Origin`) with a tiny
+2. `GET /briefings/session` (cookie) → `{csrf, workspace_id, person_id}`.
+3. `POST /briefings/submit` (cookie + `X-CSRF-Token` + `Origin`) with a tiny
    briefing `{title, source, instructions, model, max_tokens, prompt_tokens,
    prompt_price_micro_usd_per_million, completion_price_micro_usd_per_million,
    audio:{model, voice, prompt_tokens, max_completion_tokens, prices}}` → `202`
    `{resource_id, job_id}`. Spend bounded by the ledger caps + tiny caps.
-4. Poll `GET /api/briefings/published?resource=<id>` → published script JSON
+4. Poll `GET /briefings/published?resource=<id>` → published script JSON
    (sole-worker rewrite dispatch → settlement → completion+publication).
-5. Poll `GET /api/briefings/audio/published?resource=<id>` → `audio/mpeg` bytes
+5. Poll `GET /briefings/audio/published?resource=<id>` → `audio/mpeg` bytes
    (chained audio dispatch → settlement → completion+publication). Save the mp3;
    assert non-empty, `Content-Type: audio/mpeg`, valid MPEG frame sync, playable
    (ffprobe/afplay). Record `X-Artifact-SHA256`.
