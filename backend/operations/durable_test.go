@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -477,6 +478,52 @@ func TestScriptSourceBounds(t *testing.T) {
 	}
 	if report, err := f.runOne(t); err != nil || report.Outcome != "published" || report.JobID != sub.Job.ID {
 		t.Fatalf("maximum-size source journey did not publish: %+v %v", report, err)
+	}
+}
+
+// Regression (delta review finding 3): concurrent audio intakes for one resource
+// are serialized by the row lock + pending guard; exactly one is admitted and one
+// paid dispatch occurs (no race into a second dispatch).
+func TestAudioConcurrentIntake(t *testing.T) {
+	f := newOpsFixture(t, time.Minute)
+	script := f.submitScript(t)
+	if report, err := f.runOne(t); err != nil || report.Outcome != "published" {
+		t.Fatalf("script stage did not publish: %+v %v", report, err)
+	}
+	const n = 12
+	var wg sync.WaitGroup
+	var admitted int64
+	var mu sync.Mutex
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := f.svc.SubmitAudio(context.Background(), AudioRequest{
+				Workspace: f.workspace, ResourceID: script.Resource.ID, Model: "m", Voice: "v",
+				PromptTokens: 32, MaxCompletionTokens: 64, Deadline: time.Now().UTC().Add(time.Hour),
+			})
+			if err == nil {
+				mu.Lock()
+				admitted++
+				mu.Unlock()
+			} else if !errors.Is(err, ErrUnavailable) {
+				t.Errorf("concurrent intake refused with unexpected error: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	if admitted != 1 {
+		t.Fatalf("expected exactly one admitted concurrent intake, got %d", admitted)
+	}
+	var jobsCount int
+	if err := f.db.QueryRow(`SELECT count(*) FROM public.amos_jobs WHERE kind=$1`, KindAudio).Scan(&jobsCount); err != nil || jobsCount != 1 {
+		t.Fatalf("expected one audio job row, got %d (err=%v)", jobsCount, err)
+	}
+	if report, err := f.runOne(t); err != nil || report.Outcome != "published" {
+		t.Fatalf("concurrent audio job did not publish: %+v %v", report, err)
+	}
+	if f.audioCalls != 1 {
+		t.Fatalf("concurrent intakes caused %d paid dispatches, want 1", f.audioCalls)
 	}
 }
 

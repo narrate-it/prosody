@@ -55,6 +55,7 @@ type operationsRuntime struct {
 	app     uuid.UUID
 	env     uuid.UUID
 	poll    time.Duration
+	lease   time.Duration
 }
 
 // loadOpsConfig reads ops.json from custody. A missing file returns (nil, nil):
@@ -203,6 +204,7 @@ func openOperations(inst installation, roles rolesFile, ca []byte, cfg *opsConfi
 		app:     uuid.MustParse(inst.Scope.ApplicationID),
 		env:     uuid.MustParse(inst.Scope.EnvironmentID),
 		poll:    time.Duration(cfg.PollIntervalMilliseconds) * time.Millisecond,
+		lease:   time.Duration(cfg.LeaseSeconds) * time.Second,
 	}, nil
 }
 
@@ -460,7 +462,7 @@ func (rt *operationsRuntime) handleAudioPublished(w http.ResponseWriter, r *http
 // AMOS host worker claims only delivery.Kind, this loop only prosody.briefing.*.
 func (rt *operationsRuntime) runWorker(ctx context.Context) {
 	for ctx.Err() == nil {
-		report, err := rt.svc.RunOne(ctx)
+		report, err := rt.runOneIteration(ctx)
 		if err != nil && ctx.Err() == nil {
 			fmt.Fprintln(os.Stderr, "host: operations worker:", err)
 		}
@@ -473,4 +475,17 @@ func (rt *operationsRuntime) runWorker(ctx context.Context) {
 		case <-time.After(rt.poll):
 		}
 	}
+}
+
+// runOneIteration drives ONE RunOne claim under a deadline-bearing context
+// bounded by the lease. The borrowed-transaction compositions require a live
+// future deadline (AMOS txlifetime.Capture / LockLeaseTx refuse a deadline-less
+// context with ErrInvalidConfig); the parent signal context is cancel-only, so
+// each iteration MUST supply its own timeout or the worker is inert. The timeout
+// equals the lease so a claim cannot outlive its own lease; the budgeted
+// provider transport (<=120s) fits within the default 180s lease.
+func (rt *operationsRuntime) runOneIteration(ctx context.Context) (operations.Report, error) {
+	step, cancel := context.WithTimeout(ctx, rt.lease)
+	defer cancel()
+	return rt.svc.RunOne(step)
 }

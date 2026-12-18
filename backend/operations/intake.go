@@ -6,7 +6,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/ajent-social/amos/app/publicationtx"
@@ -14,6 +16,21 @@ import (
 	"github.com/google/uuid"
 	"github.com/narrate-it/prosody/backend/provider"
 )
+
+// maxCanonicalRequestBytes bounds the canonical paid request before the resource
+// insert. Base64 wrapping expands 4/3, so this keeps the queued payload under the
+// 1MiB jobs store hard max with headroom for the JSON envelope.
+const maxCanonicalRequestBytes = 700000
+
+// hasBadControl reports disallowed control characters in intake text. Newline,
+// tab and carriage return are permitted (they JSON-escape 2x); other control
+// characters escape 6x and are refused so intake cannot admit work that balloons
+// past the payload bound after the resource row is inserted.
+func hasBadControl(s string) bool {
+	return strings.IndexFunc(s, func(r rune) bool {
+		return unicode.IsControl(r) && r != '\n' && r != '\t' && r != '\r'
+	}) >= 0
+}
 
 // paidRequest is the canonical paid-dispatch request body. Its deterministic
 // JSON encoding is the exact byte string hashed by DigestRequestV1 at admission
@@ -185,6 +202,7 @@ func (s *Service) SubmitScript(ctx context.Context, req ScriptRequest) (Submissi
 	if ctx == nil || req.Workspace == uuid.Nil || req.Title == "" || len(req.Title) > 512 || !utf8.ValidString(req.Title) ||
 		req.Model == "" || req.Source == "" || !utf8.ValidString(req.Model) || !utf8.ValidString(req.Source) || !utf8.ValidString(req.Instructions) ||
 		len(req.Source) > provider.MaxSourceBytes || len(req.Instructions) > provider.MaxInstructionsBytes ||
+		hasBadControl(req.Title) || hasBadControl(req.Source) || hasBadControl(req.Instructions) ||
 		req.MaxTokens < 1 || req.MaxTokens > provider.MaxRewriteCompletionTokens ||
 		req.PromptTokens < 1 || req.PromptTokens > provider.MaxAdmissionTokens ||
 		req.Price.PromptMicroUSDPerMillion < 0 || req.Price.PromptMicroUSDPerMillion > provider.MaxPriceMicroUSD ||
@@ -199,6 +217,13 @@ func (s *Service) SubmitScript(ctx context.Context, req ScriptRequest) (Submissi
 		CompletionPriceMicroUSDPerMillion: req.Price.CompletionMicroUSDPerMillion,
 	})
 	if err != nil {
+		return Submission{}, ErrInvalid
+	}
+	// Refuse before any resource insert if the canonical request (base64-wrapped
+	// into the queued payload, 4/3 expansion) could exceed the 1MiB store hard
+	// max. Control characters are already rejected (they JSON-escape 6x); this
+	// cap is the final guard against residual expansion orphaning a row.
+	if len(canonical) > maxCanonicalRequestBytes {
 		return Submission{}, ErrInvalid
 	}
 	digest, err := s.plan.paidDecl.DigestRequestV1(canonical)
