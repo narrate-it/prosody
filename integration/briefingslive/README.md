@@ -41,8 +41,9 @@ See `result.json` (public-safe; no credentials). Summary:
 - audio chains AFTER the script publication's known COMMIT; `GET 200`: 150927
   bytes, `audio/mpeg`, SHA-256 `b33b32f7…40f99` matched the served
   `X-Artifact-SHA256` exactly. `HEAD` probe `404` (GET-only route, not served).
-  GET-meta path (headers, body cancelled) re-qualified `200` against the published
-  artifact with no new spend.
+  GET-meta path (status + artifact headers) re-qualified `200` against the
+  published artifact with no new spend (`curl -o /dev/null`). Body cancellation is
+  an app-source property (`publishedAudioMeta` cancels the stream).
 - `ffprobe`: `mp3`, duration `9.430188`s, bit_rate `128037` — playable.
 
 Provider spend is tiny (one small rewrite + one short speech), within the

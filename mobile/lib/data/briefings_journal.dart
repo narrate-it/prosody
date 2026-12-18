@@ -45,6 +45,18 @@ class BriefingsJournal implements BriefingsStore {
 
   Directory get _audioDir => Directory('${root.path}/briefings-audio');
 
+  // Mutations are load->modify->write; serialize them per journal file so a
+  // background progress write and a foreground refresh cannot interleave and
+  // drop a sample. Reads stay concurrent.
+  final Map<String, Future<void>> _mutations = {};
+
+  Future<void> _serialized(String scope, Future<void> Function() action) {
+    final previous = _mutations[scope] ?? Future<void>.value();
+    final next = previous.then((_) => action(), onError: (_) => action());
+    _mutations[scope] = next.then<void>((_) {}, onError: (_) {});
+    return next;
+  }
+
   /// Reads the journal. A missing file is an empty journal; a corrupt file is a
   /// visible refusal (never silently dropped, never fabricated entries).
   @override
@@ -97,46 +109,62 @@ class BriefingsJournal implements BriefingsStore {
 
   /// Appends a newly submitted resource (newest first). Idempotent by id.
   @override
-  Future<void> add(String workspace, String person, BriefingEntry entry) async {
-    final entries = await load(workspace, person);
-    if (entries.any((e) => e.resourceId == entry.resourceId)) return;
-    await _write(workspace, person, [entry, ...entries]);
+  Future<void> add(String workspace, String person, BriefingEntry entry) {
+    return _serialized(_scope(workspace, person), () async {
+      final entries = await load(workspace, person);
+      if (entries.any((e) => e.resourceId == entry.resourceId)) return;
+      await _write(workspace, person, [entry, ...entries]);
+    });
   }
 
   /// Replaces an entry's observed state by resource id.
   @override
-  Future<void> update(String workspace, String person, BriefingEntry entry) async {
-    final entries = await load(workspace, person);
-    final index = entries.indexWhere((e) => e.resourceId == entry.resourceId);
-    if (index < 0) return;
-    entries[index] = entry;
-    await _write(workspace, person, entries);
+  Future<void> update(String workspace, String person, BriefingEntry entry) {
+    return _serialized(_scope(workspace, person), () async {
+      final entries = await load(workspace, person);
+      final index = entries.indexWhere((e) => e.resourceId == entry.resourceId);
+      if (index < 0) return;
+      entries[index] = entry;
+      await _write(workspace, person, entries);
+    });
   }
 
   /// Merges only the observed PUBLISHED fields onto the persisted record,
   /// preserving the locally persisted listening position/completion. A refresh
   /// must never clobber progress the recorder wrote since the last in-memory
-  /// snapshot.
+  /// snapshot. Skips the write when nothing changed to narrow the race window.
   @override
   Future<void> updatePublished(
     String workspace,
     String person,
     BriefingEntry entry,
-  ) async {
-    final entries = await load(workspace, person);
-    final index = entries.indexWhere((e) => e.resourceId == entry.resourceId);
-    if (index < 0) return;
-    final existing = entries[index];
-    entries[index] = existing.copyWith(
-      title: entry.title,
-      scriptPublishedAt: entry.scriptPublishedAt,
-      audioPublishedAt: entry.audioPublishedAt,
-      audioSha256: entry.audioSha256,
-      audioBytes: entry.audioBytes,
-      audioDurationMs: entry.audioDurationMs,
-    );
-    await _write(workspace, person, entries);
+  ) {
+    return _serialized(_scope(workspace, person), () async {
+      final entries = await load(workspace, person);
+      final index = entries.indexWhere((e) => e.resourceId == entry.resourceId);
+      if (index < 0) return;
+      final existing = entries[index];
+      final merged = existing.copyWith(
+        title: entry.title,
+        scriptPublishedAt: entry.scriptPublishedAt,
+        audioPublishedAt: entry.audioPublishedAt,
+        audioSha256: entry.audioSha256,
+        audioBytes: entry.audioBytes,
+        audioDurationMs: entry.audioDurationMs,
+      );
+      if (_samePublished(existing, merged)) return;
+      entries[index] = merged;
+      await _write(workspace, person, entries);
+    });
   }
+
+  static bool _samePublished(BriefingEntry a, BriefingEntry b) =>
+      a.title == b.title &&
+      a.scriptPublishedAt == b.scriptPublishedAt &&
+      a.audioPublishedAt == b.audioPublishedAt &&
+      a.audioSha256 == b.audioSha256 &&
+      a.audioBytes == b.audioBytes &&
+      a.audioDurationMs == b.audioDurationMs;
 
   /// Persists listening position for one resource (local progress truth).
   @override
@@ -146,15 +174,17 @@ class BriefingsJournal implements BriefingsStore {
     String resourceId, {
     required int positionMs,
     required bool completed,
-  }) async {
-    final entries = await load(workspace, person);
-    final index = entries.indexWhere((e) => e.resourceId == resourceId);
-    if (index < 0) return;
-    entries[index] = entries[index].copyWith(
-      positionMs: positionMs < 0 ? 0 : positionMs,
-      completed: completed,
-    );
-    await _write(workspace, person, entries);
+  }) {
+    return _serialized(_scope(workspace, person), () async {
+      final entries = await load(workspace, person);
+      final index = entries.indexWhere((e) => e.resourceId == resourceId);
+      if (index < 0) return;
+      entries[index] = entries[index].copyWith(
+        positionMs: positionMs < 0 ? 0 : positionMs,
+        completed: completed,
+      );
+      await _write(workspace, person, entries);
+    });
   }
 
   @override

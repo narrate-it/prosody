@@ -16,6 +16,7 @@ import 'package:prosody/playback/handler.dart';
 import 'package:prosody/ui/briefings_home.dart';
 
 class _Audio extends Fake implements audio.AudioPlayer {
+  final seeks = <Duration>[];
   @override
   Future<Duration?> setFilePath(String path,
       {Duration? initialPosition, bool preload = true, dynamic tag}) async {
@@ -31,7 +32,9 @@ class _Audio extends Fake implements audio.AudioPlayer {
   @override
   Future<void> dispose() async {}
   @override
-  Future<void> seek(Duration? position, {int? index}) async {}
+  Future<void> seek(Duration? position, {int? index}) async {
+    if (position != null) seeks.add(position);
+  }
   @override
   double get speed => 1;
   @override
@@ -371,6 +374,69 @@ void main() {
     await settle(tester);
     final entry = (await journal.load('w', 'p')).single;
     expect(entry.positionMs, 4200);
+    await playback.dispose();
+    api.close();
+    session.close();
+  });
+
+  testWidgets('play resumes from the freshest journaled position', (tester) async {
+    final sha = 'b' * 64;
+    journal.audioFile(sha).writeAsBytesSync(List.filled(64, 0));
+    await journal.add(
+      'w',
+      'p',
+      BriefingEntry(
+        resourceId: resource,
+        title: 'Morning brief',
+        submittedAt: DateTime.utc(2026, 12, 18),
+        scriptPublishedAt: DateTime.utc(2026, 12, 18, 2),
+        audioPublishedAt: DateTime.utc(2026, 12, 18, 2, 1),
+        audioSha256: sha,
+        audioBytes: 64,
+        audioDurationMs: 8000,
+      ),
+    );
+    final client = router((request) async {
+      if (request.url.path == '/briefings/published') {
+        return http.Response(
+          jsonEncode({
+            'resource_id': resource,
+            'title': 'Morning brief',
+            'script': 'Spoken text.',
+            'published_at': '2026-12-18T02:00:00Z',
+            'version': 5,
+            'manifest': {},
+          }),
+          200,
+        );
+      }
+      if (request.url.path == '/briefings/audio/published') {
+        return http.Response('', 200, headers: {
+          'content-type': 'audio/mpeg',
+          'x-artifact-sha256': sha,
+          'x-published-at': '2026-12-18T02:01:00Z',
+          'content-length': '64',
+        });
+      }
+      return http.Response('{}', 404);
+    });
+    final session = await signedIn(client);
+    final api = BriefingsApi(origin, session, client: client);
+    final player = _Audio();
+    final playback = ProsodyPlayback(audioPlayer: player);
+    await tester.pumpWidget(app(api, session, playback));
+    await settle(tester);
+    // The recorder persisted a position after the in-memory snapshot was loaded.
+    await journal.saveProgress('w', 'p', resource,
+        positionMs: 4200, completed: false);
+    await tester.tap(find.byIcon(Icons.play_circle_outline_rounded));
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 300)),
+    );
+    await settle(tester);
+    // Resume sought to the journaled 4200ms, not the stale in-memory 0.
+    expect(player.seeks, contains(const Duration(milliseconds: 4200)));
     await playback.dispose();
     api.close();
     session.close();
