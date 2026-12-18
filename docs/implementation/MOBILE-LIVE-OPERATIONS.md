@@ -99,3 +99,30 @@ pause stays paused. Existing visual/queue/decoder tests remain green.
 
 Each device step keeps its own acceptance gate; this runbook records the path,
 not a claimed result.
+
+## Full-service TestFlight beta delivery (2026-12-18)
+
+Uploaded from merged main `8e30f3369079c6ad517c61a28da0088a7cf5d5c6` (PR #93)
+via the established mechanism (`scripts/testflight-preview.py`,
+`PREVIEW_SERVICE=full`, `prosody-asc` environment, self-hosted macOS runner,
+keychain custody, exact canonical build-lease). Run 50223875664.
+
+Receipt (private runner cache `prosody-testflight-t9xo8fgt`):
+- version **1.1.0**, build **46**; service **full**.
+- dart-defines (complete reviewed triple):
+  `PROSODY_ORIGIN=https://api.prosody.chat`,
+  `PROSODY_ISSUER_ORIGIN=https://api.prosody.chat`,
+  `PROSODY_RESOURCE_AUDIENCE=https://api.prosody.chat/`.
+- signing probe **PASSED**; archive identity `run.sire.prosody` (device ARM64
+  profile); export **SUCCEEDED**; IPA SHA-256
+  `40ff3e4208001a658be1e5126c5ea8d3d6945600b80c131f4f91feb28952d6d3`.
+- Apple upload tool: **VERIFY SUCCEEDED**, no errors, 1 informational warning
+  (iOS 26.0 SDK; iOS 27 SDK required from April 2027 — not blocking).
+- upload state **ACCEPTED** (transport accepted; processing verified separately).
+
+Apple processing verification (`asc-build-status` workflow, run 50225930155,
+exact read of 1.1.0 / build 46): **processing state VALID; expired NO**.
+
+Tester assignment / export compliance / TestFlight visibility and on-device
+installation remain separate gates; no device acceptance is claimed. The
+build-lease was claimed for the heavy phase and released on completion.
