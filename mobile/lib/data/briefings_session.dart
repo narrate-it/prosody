@@ -196,7 +196,7 @@ class BriefingsSession {
     final response = await _send(
       'POST',
       '/magic-link',
-      body: {'email': address},
+      body: {'email': address, 'app_code': true},
     );
     if (response.statusCode != 202) {
       _discard(response);
@@ -255,6 +255,9 @@ class BriefingsSession {
         uri.host != origin.host ||
         uri.port != origin.port ||
         uri.path != '/magic-link' ||
+        (associated &&
+            (uri.queryParametersAll['app']?.length != 1 ||
+                uri.queryParameters['app'] != '1')) ||
         uri.hasFragment ||
         uri.userInfo.isNotEmpty ||
         uri.queryParametersAll['challenge']?.length != 1 ||
@@ -400,10 +403,18 @@ class BriefingsSession {
     // /briefings/session read is unavailable.
     final csrf = body['csrf_token'];
     _csrf = csrf is String && csrf.isNotEmpty ? csrf : null;
+    try {
+      await cancelPending();
+    } on PlatformException {
+      // This session is already persisted. The server consumed the challenge.
+    }
+  }
+
+  Future<void> cancelPending() async {
+    await _bridge.invokeMethod<void>('delete', {'binding': _pendingBinding});
     _flowCookie = null;
     _flowChallenge = null;
     _flowExpires = null;
-    await _bridge.invokeMethod<void>('delete', {'binding': _pendingBinding});
   }
 
   /// Restores a persisted cookie only after a live server validation. A 401 or

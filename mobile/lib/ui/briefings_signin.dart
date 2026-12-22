@@ -58,6 +58,7 @@ class _BriefingsSignInState extends State<BriefingsSignIn> {
   Future<void> _run(
     Future<void> Function() action, {
     bool sending = false,
+    bool cancelling = false,
   }) async {
     if (_busy) return;
     setState(() {
@@ -67,7 +68,11 @@ class _BriefingsSignInState extends State<BriefingsSignIn> {
     try {
       await action();
       if (!mounted) return;
-      if (sending) {
+      if (cancelling) {
+        _code.clear();
+        _email.clear();
+        setState(() => _sent = false);
+      } else if (sending) {
         _code.clear();
         setState(() => _sent = true);
       } else {
@@ -177,11 +182,8 @@ class _BriefingsSignInState extends State<BriefingsSignIn> {
               TextButton(
                 onPressed: _busy
                     ? null
-                    : () => setState(() {
-                        _sent = false;
-                        _error = null;
-                        _code.clear();
-                      }),
+                    : () =>
+                          _run(widget.session.cancelPending, cancelling: true),
                 child: const Text('Use another email'),
               ),
             ],

@@ -15,7 +15,9 @@ void main() {
   const cookieValue = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'; // 43 chars
   final keychain = <String, Map<String, String>>{};
 
+  var failCleanup = false;
   setUp(() {
+    failCleanup = false;
     keychain.clear();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(bridge, (call) async {
@@ -39,6 +41,9 @@ void main() {
               };
               return null;
             case 'delete':
+              if (failCleanup && binding.endsWith('.pending')) {
+                throw PlatformException(code: 'unavailable');
+              }
               keychain.remove(binding);
               return null;
           }
@@ -56,9 +61,10 @@ void main() {
   test('associated links require a pending device flow, including after restart', () async {
     var confirms = 0;
     const url =
-        'https://api.prosody.example/magic-link?challenge=$challenge&token=tok';
+        'https://api.prosody.example/magic-link?challenge=$challenge&token=tok&app=1';
     final client = MockClient((request) async {
       if (request.url.path == '/magic-link') {
+        expect(jsonDecode(request.body)['app_code'], true);
         return http.Response(
           '{}',
           202,
@@ -91,10 +97,25 @@ void main() {
       ),
       throwsA(isA<BriefingsSessionFailure>()),
     );
+    await expectLater(
+      session(client)
+          .confirmLink(url.replaceFirst('&app=1', ''), associated: true),
+      throwsA(isA<BriefingsSessionFailure>()),
+    );
+    await session(client).cancelPending();
+    await expectLater(
+      session(client).confirmLink(url, associated: true),
+      throwsA(isA<BriefingsSessionFailure>()),
+    );
+    await session(client).requestLink('person@example.test');
+    failCleanup = true;
     final restored = session(client);
     await restored.confirmLink(url, associated: true);
     expect(restored.signedIn, isTrue);
     expect(confirms, 1);
+    expect(keychain[restored.binding]?["token"], cookieValue);
+    failCleanup = false;
+    await restored.cancelPending();
     expect(keychain.keys, [restored.binding]);
   });
 

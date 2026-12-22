@@ -17,7 +17,7 @@ func AppleAssociation(prefix string) (apphost.ProductionRoute, error) {
 	apps := []string{prefix + ".run.sire.prosody"}
 	body, err := json.Marshal(map[string]any{
 		"webcredentials": map[string]any{"apps": apps},
-		"applinks":       map[string]any{"details": []any{map[string]any{"appIDs": apps, "components": []any{map[string]string{"/": "/magic-link"}}}}},
+		"applinks":       map[string]any{"details": []any{map[string]any{"appIDs": apps, "components": []any{map[string]any{"/": "/magic-link", "?": map[string]string{"app": "1"}}}}}},
 	})
 	if err != nil {
 		return apphost.ProductionRoute{}, ErrConfiguration

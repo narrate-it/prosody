@@ -15,7 +15,7 @@ func TestAppleAssociation(t *testing.T) {
 	}
 	w := httptest.NewRecorder()
 	r.Handler.ServeHTTP(w, httptest.NewRequest("GET", r.Pattern, nil))
-	if w.Code != 200 || w.Header().Get("Content-Type") != "application/json" || w.Body.String() != `{"applinks":{"details":[{"appIDs":["ABCDEFGHIJ.run.sire.prosody"],"components":[{"/":"/magic-link"}]}]},"webcredentials":{"apps":["ABCDEFGHIJ.run.sire.prosody"]}}` {
+	if w.Code != 200 || w.Header().Get("Content-Type") != "application/json" || w.Body.String() != `{"applinks":{"details":[{"appIDs":["ABCDEFGHIJ.run.sire.prosody"],"components":[{"/":"/magic-link","?":{"app":"1"}}]}]},"webcredentials":{"apps":["ABCDEFGHIJ.run.sire.prosody"]}}` {
 		t.Fatal("unexpected association")
 	}
 }
