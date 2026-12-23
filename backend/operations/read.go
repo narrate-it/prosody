@@ -121,3 +121,49 @@ func (s *Service) ReadPublishedAudio(ctx context.Context, workspace, resourceID 
 	out.Manifest = manifest
 	return out, nil
 }
+
+// InboxItem contains publication metadata only. Script and audio reads still
+// perform their own workspace and artifact checks.
+type InboxItem struct {
+	ResourceID       uuid.UUID  `json:"resource_id"`
+	Title            string     `json:"title"`
+	PublishedAt      time.Time  `json:"published_at"`
+	AudioPublishedAt *time.Time `json:"audio_published_at,omitempty"`
+	AudioSHA256      string     `json:"audio_sha256,omitempty"`
+}
+
+// Inbox returns the newest publications up to the mobile journal's capacity.
+func (s *Service) Inbox(ctx context.Context, workspace uuid.UUID) ([]InboxItem, error) {
+	if ctx == nil || workspace == uuid.Nil {
+		return nil, ErrInvalid
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id,title,published_at,audio_published_at,audio_sha256
+ FROM public.app_briefing_resources
+ WHERE workspace_id=$1 AND tombstoned_at IS NULL AND published_at IS NOT NULL
+ AND script_sha256 ~ '^[0-9a-f]{64}$'
+ ORDER BY published_at DESC,id DESC LIMIT 500`, workspace)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]InboxItem, 0)
+	for rows.Next() {
+		var item InboxItem
+		var at sql.NullTime
+		var digest sql.NullString
+		if err := rows.Scan(&item.ResourceID, &item.Title, &item.PublishedAt, &at, &digest); err != nil {
+			return nil, err
+		}
+		if !finiteMicro(item.PublishedAt) {
+			return nil, ErrInvalid
+		}
+		item.PublishedAt = item.PublishedAt.UTC()
+		if at.Valid && finiteMicro(at.Time) && digest.Valid && digest.String != "" {
+			stamp := at.Time.UTC()
+			item.AudioPublishedAt = &stamp
+			item.AudioSHA256 = digest.String
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}

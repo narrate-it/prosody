@@ -272,6 +272,7 @@ func (rt *operationsRuntime) routes() []apphost.ProductionRoute {
 	return []apphost.ProductionRoute{
 		{Method: http.MethodGet, Pattern: "/briefings/session", RequireSession: true, Handler: http.HandlerFunc(rt.handleSession)},
 		{Method: http.MethodPost, Pattern: "/briefings/submit", RequireSession: true, Handler: http.HandlerFunc(rt.handleSubmit)},
+		{Method: http.MethodGet, Pattern: "/briefings/inbox", RequireSession: true, Handler: http.HandlerFunc(rt.handleInbox)},
 		{Method: http.MethodGet, Pattern: "/briefings/published", RequireSession: true, Handler: http.HandlerFunc(rt.handlePublished)},
 		{Method: http.MethodPost, Pattern: "/briefings/audio/submit", RequireSession: true, Handler: http.HandlerFunc(rt.handleAudioSubmit)},
 		{Method: http.MethodGet, Pattern: "/briefings/audio/published", RequireSession: true, Handler: http.HandlerFunc(rt.handleAudioPublished)},
@@ -507,4 +508,22 @@ func (rt *operationsRuntime) runOneIteration(ctx context.Context) (operations.Re
 	step, cancel := context.WithTimeout(ctx, rt.lease)
 	defer cancel()
 	return rt.svc.RunOne(step)
+}
+
+func (rt *operationsRuntime) handleInbox(w http.ResponseWriter, r *http.Request) {
+	p, ok := rt.principal(w, r)
+	if !ok {
+		return
+	}
+	ws, err := rt.personalWorkspace(r.Context(), p)
+	if err != nil {
+		writeOpsError(w, http.StatusServiceUnavailable, "workspace.unavailable")
+		return
+	}
+	items, err := rt.svc.Inbox(r.Context(), ws)
+	if err != nil {
+		writeOpsError(w, http.StatusServiceUnavailable, "inbox.unavailable")
+		return
+	}
+	writeOpsJSON(w, http.StatusOK, map[string]any{"workspace_id": ws, "person_id": p.PersonID(), "items": items})
 }

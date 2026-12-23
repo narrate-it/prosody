@@ -881,3 +881,34 @@ func TestJournalIntegrityAndContradictedAttestation(t *testing.T) {
 		t.Fatalf("contradicted attestation led to paid calls (calls=%d)", f.calls)
 	}
 }
+
+func TestInboxScopedPublication(t *testing.T) {
+	f := newOpsFixture(t, time.Minute)
+	ctx := context.Background()
+	sub := f.submitScript(t)
+	check := func(ws uuid.UUID, n int, audio bool) {
+		t.Helper()
+		items, err := f.svc.Inbox(ctx, ws)
+		if err != nil || len(items) != n {
+			t.Fatalf("inbox count %d want %d: %v", len(items), n, err)
+		}
+		if n > 0 && (items[0].ResourceID != sub.Resource.ID || (items[0].AudioPublishedAt != nil) != audio || (items[0].AudioSHA256 != "") != audio) {
+			t.Fatal("incorrect publication metadata")
+		}
+	}
+	check(f.workspace, 0, false)
+	if _, err := f.runOne(t); err != nil {
+		t.Fatal(err)
+	}
+	check(f.workspace, 1, false)
+	check(uuid.New(), 0, false)
+	f.submitAudio(t, sub.Resource.ID)
+	if _, err := f.runOne(t); err != nil {
+		t.Fatal(err)
+	}
+	check(f.workspace, 1, true)
+	if _, err := f.db.Exec("UPDATE public.app_briefing_resources SET tombstoned_at=now() WHERE id=$1", sub.Resource.ID); err != nil {
+		t.Fatal(err)
+	}
+	check(f.workspace, 0, false)
+}
