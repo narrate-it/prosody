@@ -3,7 +3,7 @@ module github.com/narrate-it/prosody/backend/operations
 go 1.27.0
 
 require (
-	github.com/ajent-social/amos v0.0.0-20261218002331-9975526e17cf
+	github.com/ajent-social/amos v0.0.0-20261223094721-2d69f54297c4
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.11.0
 	github.com/narrate-it/prosody/backend/provider v0.0.0

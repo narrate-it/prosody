@@ -194,11 +194,7 @@ type Submission struct {
 	RequestSHA   [32]byte
 }
 
-// SubmitScript validates the intake, creates the unpublished resource row and
-// enqueues one external-effect script job. A failure after the resource insert
-// leaves an orphaned UNPUBLISHED row, which the read path refuses exactly like
-// a missing resource; nothing publishable is leaked by a refused intake.
-func (s *Service) SubmitScript(ctx context.Context, req ScriptRequest) (Submission, error) {
+func scriptBytes(ctx context.Context, req ScriptRequest) ([]byte, error) {
 	if ctx == nil || req.Workspace == uuid.Nil || req.Title == "" || len(req.Title) > 512 || !utf8.ValidString(req.Title) ||
 		req.Model == "" || req.Source == "" || !utf8.ValidString(req.Model) || !utf8.ValidString(req.Source) || !utf8.ValidString(req.Instructions) ||
 		len(req.Source) > provider.MaxSourceBytes || len(req.Instructions) > provider.MaxInstructionsBytes ||
@@ -208,7 +204,7 @@ func (s *Service) SubmitScript(ctx context.Context, req ScriptRequest) (Submissi
 		req.Price.PromptMicroUSDPerMillion < 0 || req.Price.PromptMicroUSDPerMillion > provider.MaxPriceMicroUSD ||
 		req.Price.CompletionMicroUSDPerMillion < 0 || req.Price.CompletionMicroUSDPerMillion > provider.MaxPriceMicroUSD ||
 		req.Deadline.IsZero() || (req.Audio != nil && !req.Audio.valid()) {
-		return Submission{}, ErrInvalid
+		return nil, ErrInvalid
 	}
 	canonical, err := json.Marshal(paidRequest{
 		Model: req.Model, Instructions: req.Instructions, Source: req.Source,
@@ -217,14 +213,26 @@ func (s *Service) SubmitScript(ctx context.Context, req ScriptRequest) (Submissi
 		CompletionPriceMicroUSDPerMillion: req.Price.CompletionMicroUSDPerMillion,
 	})
 	if err != nil {
-		return Submission{}, ErrInvalid
+		return nil, ErrInvalid
 	}
 	// Refuse before any resource insert if the canonical request (base64-wrapped
 	// into the queued payload, 4/3 expansion) could exceed the 1MiB store hard
 	// max. Control characters are already rejected (they JSON-escape 6x); this
 	// cap is the final guard against residual expansion orphaning a row.
 	if len(canonical) > maxCanonicalRequestBytes {
-		return Submission{}, ErrInvalid
+		return nil, ErrInvalid
+	}
+	return canonical, nil
+}
+
+// SubmitScript validates the intake, creates the unpublished resource row and
+// enqueues one external-effect script job. A failure after the resource insert
+// leaves an orphaned UNPUBLISHED row, which the read path refuses exactly like
+// a missing resource; nothing publishable is leaked by a refused intake.
+func (s *Service) SubmitScript(ctx context.Context, req ScriptRequest) (Submission, error) {
+	canonical, err := scriptBytes(ctx, req)
+	if err != nil {
+		return Submission{}, err
 	}
 	digest, err := s.plan.paidDecl.DigestRequestV1(canonical)
 	if err != nil {

@@ -153,3 +153,63 @@ New users and returning users enter their email and a six-digit code on the
 same device. A first successful verification creates a personal account.
 Outstanding codes require the original server process. Request a fresh code
 after a restart. All accounts share the deployment spending limit.
+
+## Agent submissions
+
+The remote Streamable HTTP endpoint is `https://api.prosody.chat/mcp` on
+installations with agent access enabled. Choose an OAuth client with a public
+HTTPS client ID metadata document (CIMD), an exact HTTPS callback, and PKCE
+S256. Loopback callbacks and dynamic registration are unsupported. Sign in
+to the account host in the browser used for authorization. Approve only
+`prosody.messages.submit-text` for the personal workspace. A phone login does not
+sign in that browser. Disconnect through the client to revoke its token.
+For account-side revocation, the session-authenticated API returns JSON at
+`GET /mcp/oauth/grants`. Form POST to the same path with the selected
+`grant_id` and the session's `_csrf` value returns 204 on success. There
+is no in-app grant manager yet.
+
+Call `prosody_submit_text` with an object like this.
+
+```json
+{"idempotencyKey":"morning-2026-12-23-001","title":"Morning update","text":"The build finished. All inbox tests passed."}
+```
+
+Text can contain up to 4096 characters. The optional title allows 160
+characters within 512 UTF-8 bytes. Use a fresh key of up to 256 UTF-8 bytes
+per message and retry uncertain submissions with the same key and content.
+The accepted receipt gives itemId, workId and acceptedAt. Prosody condenses
+the source and generates speech asynchronously using the existing provider
+budget. Open the iPhone inbox after publication. Agents have no inbox read
+tool and cannot specify a recipient, provider or voice. Source text is stored
+in the private application database and sent for processing. Avoid secrets.
+
+### Operator activation
+
+Use this only on an existing combined19 installation with email enrollment,
+the operations schema, roles and worker custody already configured. Back up
+the database and verify restore capability before the maintenance window.
+From backend/host run `go run ./cmd/agent-schema > agent.sql` and review
+the generated ledger suffix. Test on an isolated copy first. Drain writes and
+stop the host. Apply agent.sql once as the database owner with psql
+`-X -v ON_ERROR_STOP=1`, then apply packaging/linux/agent-capacity.sql.
+Use a systemd drop-in with the following service setting for the new binary.
+
+```ini
+[Service]
+Environment=PROSODY_AGENT_MCP=1
+```
+
+Reload systemd, start the host and check /readyz, unauthenticated /mcp
+(401), /.well-known/oauth-protected-resource/mcp and
+/.well-known/oauth-authorization-server. Confirm native login remains available.
+The ledger now ends at 22. Reverting only the binary or flag is unsafe.
+Before reopening writes restore the snapshot and prior unit together if
+verification fails. After reopening writes preserve accepted jobs and repair
+forward.
+
+Repeat agent-capacity.sql as owner after new registrations to enable their
+first submission. It reserves 4 MiB of logical replay metadata per personal
+account within 16 GiB installation capacity. OAuth storage starts at 4096
+records. Monitor both limits separately from paid usage. Never give the web
+role allocation rights. The older integration/amos prototype is independent
+of this host.

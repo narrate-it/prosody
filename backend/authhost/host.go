@@ -40,6 +40,7 @@ type Config struct {
 	// account/issuer graph. RequireSession routes are wrapped by the native
 	// session + CSRF middleware; the handlers own their own application
 	// authority. This grants no native person, session or workspace authority.
+	MCP    *apphost.ProductionMCPConfig
 	Routes []apphost.ProductionRoute
 }
 
@@ -51,6 +52,7 @@ func productionConfig(c Config) apphost.ProductionConfig {
 	db := c.Database
 	db.RootCAPEM = append([]byte(nil), c.Database.RootCAPEM...)
 	return apphost.ProductionConfig{
+		MCP:            c.MCP,
 		Database:       db,
 		InstallationID: c.Realm.InstallationID,
 		ApplicationID:  c.Realm.ApplicationID,
