@@ -189,6 +189,11 @@ void main() {
                   '${BriefingsSession.sessionCookieName}=$cookie; Max-Age=43200',
             },
           );
+        case '/briefings/inbox':
+          return http.Response(
+            '{"workspace_id":"w","person_id":"p","items":[]}',
+            200,
+          );
         case '/briefings/session':
           expectSync(
             request.headers['Cookie'],
@@ -234,7 +239,7 @@ void main() {
       );
       await settle(tester);
       expect(find.byType(BriefingsHome), findsOneWidget);
-      expect(find.text('A little quiet, for now.'), findsOneWidget);
+      expect(find.text('Your inbox is empty'), findsOneWidget);
       expect(
         requests.where((r) => r.url.path == '/magic-link/confirm'),
         hasLength(1),

@@ -14,17 +14,25 @@ class LocalProgressRecorder {
   final ProsodyPlayback handler;
   Timer? _timer;
   bool _closed = false, _writing = false, _completedCurrent = false;
-  String? _lastItem;
+  (String, String)? _lastItem;
   int _lastPosition = 0;
   Future<void>? _pending;
 
-  LocalProgressRecorder(this.journal, this.workspace, this.person, this.handler) {
+  LocalProgressRecorder(
+    this.journal,
+    this.workspace,
+    this.person,
+    this.handler,
+  ) {
     handler.location.addListener(_changed);
     handler.completed.addListener(_completed);
     _timer = Timer.periodic(const Duration(seconds: 5), (_) => _sample());
   }
 
-  String? get _current => handler.current?.id;
+  (String, String)? get _current {
+    final item = handler.current;
+    return item == null ? null : (item.id, item.renditionId);
+  }
 
   void _changed() {
     final previous = _lastItem;
@@ -34,7 +42,9 @@ class LocalProgressRecorder {
     _lastPosition = 0;
     _completedCurrent = false;
     if (previous != null && previous != _lastItem) {
-      unawaited(_write(previous, previousPosition, completed: previousCompleted));
+      unawaited(
+        _write(previous, previousPosition, completed: previousCompleted),
+      );
     }
   }
 
@@ -54,7 +64,11 @@ class LocalProgressRecorder {
     unawaited(_write(item, _lastPosition, completed: true));
   }
 
-  Future<void> _write(String resourceId, int positionMs, {bool completed = false}) {
+  Future<void> _write(
+    (String, String) item,
+    int positionMs, {
+    bool completed = false,
+  }) {
     if (_closed || _writing) return Future.value();
     _writing = true;
     final operation = () async {
@@ -62,7 +76,8 @@ class LocalProgressRecorder {
         await journal.saveProgress(
           workspace,
           person,
-          resourceId,
+          item.$1,
+          renditionId: item.$2,
           positionMs: positionMs,
           completed: completed,
         );

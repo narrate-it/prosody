@@ -1,7 +1,7 @@
-# Mobile wired to the live briefing operations (sign-in + submit + listen)
+# Mobile wired to the live briefing operations (sign in, receive, read and listen)
 
 Build 46 used pasted links. Its qualification below applies only to that build.
-The email code and passkey changes are pending issuer rollout and device acceptance.
+Build 48 added verified enrollment. Deploy the inbox endpoint before distributing the receiver-only client.
 
 ## Release prerequisites
 
@@ -29,14 +29,14 @@ LIVE session-protected briefing operations against `https://api.prosody.chat`:
   is persisted in a bounded Keychain slot named by the exact origin binding and
   restored only after a live `GET /briefings/session` validation. Sign-out clears
   local access first, then best-effort `POST /signout`.
-- **Submit** (`BriefingsApi.submit`): `POST /briefings/submit` with the session
+- **Debug submission only** (debug mode with `--dart-define=PROSODY_DEV_COMPOSE=true`) (`BriefingsApi.submit`): `POST /briefings/submit` with the session
   cookie + `X-CSRF-Token` + Origin and the exact bounded intake body (script
   rewrite + chained audio intent) using the reviewed catalog figures.
 - **Read** (`publishedScript` / `publishedAudioMeta`): `GET /briefings/published`
   and `GET /briefings/audio/published` (headers read, body cancelled). The audio
   route is **GET-only** — a `HEAD` request is not routed (live-verified `404`), so
   the meta read uses GET headers, not HEAD. A `404` is the server's uniform
-  *unpublished* truth (shown as "Preparing…"), never a fabricated briefing.
+  *unpublished* response. The inbox requests only published metadata.
 - **Listen** (`publishedAudio`): `GET /briefings/audio/published` streams the
   PRIVATE mp3 with the session credential, verifies the bytes against the served
   `X-Artifact-SHA256`, caches them in an app-private file named by the hash, and
@@ -44,10 +44,12 @@ LIVE session-protected briefing operations against `https://api.prosody.chat`:
   segment. Lock-screen/now-playing, queue navigation, interruption resume and
   local progress persistence are owned by the handler + `LocalProgressRecorder`.
 
-The live operations surface exposes **no list or progress route**, so the app
-keeps a local per-workspace/person journal (`BriefingsJournal`) of the resource
-ids it submitted and re-reads each published state from the server. Listening
-position is local truth. Cached audio is deleted on sign-out.
+The app reads `GET /briefings/inbox` on sign-in and refresh. The host resolves
+the session's personal workspace and returns up to 500 published, non-deleted
+briefings, newest first. The phone checks the workspace and person before
+replacing the snapshot. Playback progress stays local to each recording.
+Sign-out clears cached audio. Agent authorization and submission over MCP
+remain separate work.
 
 ## Why a cookie session (and what is preserved)
 
@@ -101,8 +103,9 @@ pause stays paused. Existing visual/queue/decoder tests remain green.
    browser or extra tap. Check manual entry, incorrect code, resend, restoration
    after relaunch and sign-out. Repeat with a tapped email link after closing the
    app and with an existing passkey. Check cancellation leaves email available.
-3. Submit a briefing (title + text + optional instructions, audio on). Observe
-   "Preparing…" then "Ready to listen" once the sole worker publishes.
+3. Confirm the production inbox has no compose button. Publish from an authorized
+   test client in the same workspace. Refresh on the phone and verify the title,
+   readable script and audio when ready.
 4. Tap to listen: the private mp3 plays; play to completion; scrub; skip.
 5. Lock-screen now-playing metadata + controls; interrupt with a call/Siri and
    confirm resume; background/foreground and confirm progress persists.
