@@ -161,8 +161,12 @@ installations with agent access enabled. Choose an OAuth client with a public
 HTTPS client ID metadata document (CIMD), an exact HTTPS callback, and PKCE
 S256. Loopback callbacks and dynamic registration are unsupported. Sign in
 to the account host in the browser used for authorization. Approve only
-`prosody.messages.submit-text` for the personal workspace. Review and revoke
-connections at `/mcp/oauth/grants`. A phone login does not sign in that browser.
+`prosody.messages.submit-text` for the personal workspace. A phone login does not
+sign in that browser. Disconnect through the client to revoke its token.
+For account-side revocation, the session-authenticated API returns JSON at
+`GET /mcp/oauth/grants`. Form POST to the same path with the selected
+`grant_id` and the session's `_csrf` value returns 204 on success. There
+is no in-app grant manager yet.
 
 Call `prosody_submit_text` with an object like this.
 
