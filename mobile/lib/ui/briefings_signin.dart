@@ -119,7 +119,7 @@ class _BriefingsSignInState extends State<BriefingsSignIn> {
             Text(
               _sent
                   ? 'Enter the six-digit code sent to ${_email.text.trim()}.'
-                  : 'Sign in or create an account with your email. If you’re new, we’ll create your account only after you verify your email.',
+                  : 'We’ll email you a six-digit code to sign in. New here? Enter the code to create your account.',
               style: const TextStyle(fontSize: 16, height: 1.5),
             ),
             const SizedBox(height: 28),

@@ -184,7 +184,7 @@ class BriefingsSession {
     return value;
   }
 
-  /// Requests a magic sign-in link for a verified account. The flow cookie is
+  /// Requests a sign-in code. New accounts require successful verification. The flow cookie is
   /// saved in a separate, expiring Keychain slot; it binds the later confirm to this app/browser.
   Future<void> requestLink(String email) async {
     final address = email.trim();
@@ -201,7 +201,7 @@ class BriefingsSession {
     if (response.statusCode != 202) {
       _discard(response);
       throw BriefingsSessionFailure(switch (response.statusCode) {
-        429 => 'Too many sign-in links. Please wait a moment and try again.',
+        429 => 'Too many code requests. Please wait a moment and try again.',
         400 => 'That email address could not be used to sign in.',
         _ => 'Could not send a code. Please try again.',
       });

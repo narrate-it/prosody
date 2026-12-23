@@ -149,6 +149,9 @@ void main() {
       await tester.pumpWidget(widget);
       await settle(tester);
       expect(find.byType(BriefingsSignIn), findsOneWidget);
+      expect(find.text('Welcome to Prosody'), findsOneWidget);
+      expect(find.textContaining('create your account'), findsOneWidget);
+      expect(find.text('Continue'), findsOneWidget);
       expect(find.byType(BriefingsHome), findsNothing);
     },
   );
