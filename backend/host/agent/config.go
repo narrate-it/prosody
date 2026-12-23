@@ -2,12 +2,14 @@ package agent
 
 import (
 	"context"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
+	"unicode/utf8"
 
-	_ "embed"
 	"github.com/ajent-social/amos/app/operation"
 	"github.com/ajent-social/amos/apphost"
 	"github.com/ajent-social/amos/identity"
@@ -17,8 +19,6 @@ import (
 	wc "github.com/ajent-social/amos/workspace/context"
 	"github.com/google/uuid"
 	"github.com/narrate-it/prosody/backend/operations"
-	"strings"
-	"unicode/utf8"
 )
 
 const OperationID = "prosody.messages.submit-text"

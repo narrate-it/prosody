@@ -3,8 +3,9 @@ package main
 
 import (
 	"fmt"
-	"github.com/narrate-it/prosody/backend/host/agent"
 	"log"
+
+	"github.com/narrate-it/prosody/backend/host/agent"
 )
 
 func main() {

@@ -1,10 +1,11 @@
 package agent
 
 import (
-	"github.com/ajent-social/amos/app/operation"
-	"github.com/narrate-it/prosody/backend/operations"
 	"strings"
 	"testing"
+
+	"github.com/ajent-social/amos/app/operation"
+	"github.com/narrate-it/prosody/backend/operations"
 )
 
 func TestSubmissionOnly(t *testing.T) {
@@ -32,5 +33,20 @@ func TestSubmissionOnly(t *testing.T) {
 	}
 	if _, _, err = c.DecodeCanonical(operation.RawInput{Body: []byte(`{"idempotencyKey":"one","text":"Today's news"}`)}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestOperatorMigration(t *testing.T) {
+	sql, err := InstallSQL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(sql, "BEGIN;") || !strings.HasSuffix(sql, "COMMIT;\n") || strings.Count(sql, "INSERT INTO public.amos_schema_migrations(") != 3 {
+		t.Fatal("expected one transaction with native migrations 20, 21 and application migration 22")
+	}
+	for _, required := range []string{"identity_email_enrollments", "identity_passkeys", "CREATE TABLE public.app_agent_sources", "GRANT SELECT ON public.app_agent_sources TO prosody_operations"} {
+		if !strings.Contains(sql, required) {
+			t.Fatalf("missing %s", required)
+		}
 	}
 }
