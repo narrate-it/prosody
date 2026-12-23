@@ -134,3 +134,22 @@ Operating notes / disclosed limits:
   intake; a row lock + pending-job guard in one transaction serializes concurrent
   intakes so a still-pending attempt is never raced into a second paid dispatch.
   Retry after a terminal (dead) attempt is admitted under a new original identity.
+
+## Verified email enrollment
+
+This release requires combined19 and the additional table in
+[email-enrollment.sql](email-enrollment.sql). Back up the running host and
+confirm that the table is absent on first install. Stop the old host before
+granting the runtime access. Its exact privilege check rejects the new grant.
+Run the script once using the identity schema owner with
+`psql -X -v ON_ERROR_STOP=1 -v runtime_role=prosody_runtime -f email-enrollment.sql`.
+Install the matching host, restart and verify HTTPS readiness before distributing
+the app. For rollback stop the host and revoke SELECT and INSERT on
+`public.identity_email_enrollments` from the runtime before restoring the old
+binary. Preserve the table and existing rows. Regrant those privileges when
+resuming this release. The older host cannot sign in email-only accounts.
+
+New users and returning users enter their email and a six-digit code on the
+same device. A first successful verification creates a personal account.
+Outstanding codes require the original server process. Request a fresh code
+after a restart. All accounts share the deployment spending limit.

@@ -73,7 +73,7 @@ func productionConfig(c Config) apphost.ProductionConfig {
 		// OAuth journey complete without a password round-trip. The combined19
 		// schema must be enabled by the operator (identitybootstrap.EnableNativeMethods)
 		// before this composition starts; readiness refuses a missing profile.
-		NativeMethods: &apphost.NativeMethodsConfig{},
+		NativeMethods: &apphost.NativeMethodsConfig{OpenEmailEnrollment: true},
 		// The account host serves no /todos application route. When no pending
 		// issuer flow can resume, sign-in lands on the account home rather than a
 		// dead-end. A valid pending flow still resumes /oauth/consent through the
