@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart' as audio;
 
@@ -15,19 +16,17 @@ import 'briefings_compose.dart';
 import 'briefings_player.dart';
 import 'theme.dart';
 
-/// The signed-in home for the LIVE operations lane. It lists the briefings this
-/// person submitted (local journal), reads each one's real published state from
-/// the server, and plays the private mp3 through the shared playback handler.
-/// Empty/error states are truthful: nothing is fabricated, and an unpublished
-/// briefing is shown as preparing, never as playable content.
+/// Personal inbox. Only the server determines which briefings are visible.
 class BriefingsHome extends StatefulWidget {
   final BriefingsApi api;
+  final bool developerCompose;
   final BriefingsSession session;
   final BriefingsStore journal;
   final ProsodyPlayback playback;
   final Future<void> Function() onSignOut;
   const BriefingsHome({
     super.key,
+    this.developerCompose = const bool.fromEnvironment('PROSODY_DEV_COMPOSE'),
     required this.api,
     required this.session,
     required this.journal,
@@ -41,7 +40,6 @@ class BriefingsHome extends StatefulWidget {
 class _BriefingsHomeState extends State<BriefingsHome> {
   BriefingsContext? _context;
   List<BriefingEntry> _entries = [];
-  final Map<String, String> _scripts = {};
   final Map<String, Briefing> _playable = {};
   LocalProgressRecorder? _progress;
   bool _loading = true, _refreshing = false, _signingOut = false;
@@ -60,14 +58,8 @@ class _BriefingsHomeState extends State<BriefingsHome> {
     try {
       final context = await widget.session.context(refresh: true);
       if (!mounted || revision != _revision) return;
-      final entries = await widget.journal.load(
-        context.workspaceId,
-        context.personId,
-      );
-      if (!mounted || revision != _revision) return;
       setState(() {
         _context = context;
-        _entries = entries;
         _error = null;
         _denied = false;
       });
@@ -97,55 +89,23 @@ class _BriefingsHomeState extends State<BriefingsHome> {
 
   Future<void> _refresh() async {
     final context = _context;
-    if (context == null || _refreshing) return;
+    if (_refreshing || _signingOut) return;
+    if (context == null) {
+      setState(() => _loading = true);
+      return _initialize();
+    }
     final revision = _revision;
     setState(() => _refreshing = true);
     try {
-      // Source progress from the journal (the recorder may have written since
-      // the last in-memory snapshot) so a refresh never clobbers listening
-      // position. Only unpublished entries hit the network: an already-published
-      // script/audio is not re-read, bounding the refresh fan-out.
-      final persisted = await widget.journal.load(
+      final items = await widget.api.inbox(context);
+      if (!mounted || revision != _revision) return;
+      final updated = await widget.journal.syncInbox(
         context.workspaceId,
         context.personId,
+        items,
       );
       if (!mounted || revision != _revision) return;
-      final byId = {for (final e in persisted) e.resourceId: e};
-      final updated = <BriefingEntry>[];
-      for (final entry in _entries) {
-        var next = byId[entry.resourceId] ?? entry;
-        if (!next.scriptReady) {
-          final script = await widget.api.publishedScript(entry.resourceId);
-          if (!mounted || revision != _revision) return;
-          if (script != null) {
-            _scripts[entry.resourceId] = script.script;
-            next = next.copyWith(
-              title: script.title,
-              scriptPublishedAt: script.publishedAt,
-            );
-          }
-        }
-        if (next.withAudio && !next.audioReady) {
-          final meta = await widget.api.publishedAudioMeta(entry.resourceId);
-          if (!mounted || revision != _revision) return;
-          if (meta != null) {
-            next = next.copyWith(
-              audioPublishedAt: meta.publishedAt,
-              audioSha256: meta.sha256,
-              audioBytes: meta.bytes,
-            );
-          }
-        }
-        // Persist only the published fields; the journal keeps its own progress.
-        await widget.journal.updatePublished(
-          context.workspaceId,
-          context.personId,
-          next,
-        );
-        if (!mounted || revision != _revision) return;
-        updated.add(next);
-      }
-      if (!mounted || revision != _revision) return;
+      _playable.clear();
       setState(() {
         _entries = updated;
         _error = null;
@@ -159,6 +119,10 @@ class _BriefingsHomeState extends State<BriefingsHome> {
           _loading = false;
           _refreshing = false;
           _denied = failure.status == 401 || failure.status == 403;
+          if (_denied) {
+            _entries = [];
+            _playable.clear();
+          }
           _error = failure.message;
         });
       }
@@ -182,27 +146,32 @@ class _BriefingsHomeState extends State<BriefingsHome> {
       if (!entry.playable || entry.audioDurationMs == null) continue;
       final file = widget.journal.audioFile(entry.audioSha256!);
       if (!file.existsSync()) continue;
-      _playable[entry.resourceId] = _briefing(entry, file, entry.audioDurationMs!);
+      _playable[entry.resourceId] = _briefing(
+        entry,
+        file,
+        entry.audioDurationMs!,
+      );
     }
   }
 
-  Briefing _briefing(BriefingEntry entry, File file, int durationMs) => Briefing(
-    id: entry.resourceId,
-    renditionId: entry.audioSha256!,
-    title: entry.title,
-    agent: 'Prosody',
-    status: 'ready',
-    source: '',
-    script: _scripts[entry.resourceId] ?? '',
-    segments: [
-      Segment(
-        id: 'audio',
-        kind: 'audio',
-        media: Uri.file(file.path),
-        duration: Duration(milliseconds: durationMs),
-      ),
-    ],
-  );
+  Briefing _briefing(BriefingEntry entry, File file, int durationMs) =>
+      Briefing(
+        id: entry.resourceId,
+        renditionId: entry.audioSha256!,
+        title: entry.title,
+        agent: 'Prosody',
+        status: 'ready',
+        source: '',
+        script: '',
+        segments: [
+          Segment(
+            id: 'audio',
+            kind: 'audio',
+            media: Uri.file(file.path),
+            duration: Duration(milliseconds: durationMs),
+          ),
+        ],
+      );
 
   /// Ensures the private audio is fetched (with the session credential), hash
   /// verified, cached and duration-probed, then returns its playable briefing.
@@ -214,7 +183,9 @@ class _BriefingsHomeState extends State<BriefingsHome> {
     int? durationMs = entry.audioDurationMs;
     if (!await file.exists() || durationMs == null) {
       final published = await widget.api.publishedAudio(entry.resourceId);
-      if (published == null) return null;
+      if (published == null || published.sha256 != entry.audioSha256) {
+        return null;
+      }
       final written = await widget.journal.writeAudio(
         published.sha256,
         published.bytes,
@@ -333,6 +304,40 @@ class _BriefingsHomeState extends State<BriefingsHome> {
     }
   }
 
+  Future<void> _readScript(BriefingEntry entry) async {
+    final revision = _revision;
+    try {
+      final script = await widget.api.publishedScript(entry.resourceId);
+      if (!mounted || revision != _revision) return;
+      if (script == null || script.resourceId != entry.resourceId) {
+        setState(() => _error = 'This briefing is unavailable.');
+        return;
+      }
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => Scaffold(
+            appBar: AppBar(title: Text(script.title)),
+            body: SafeArea(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(24),
+                child: SelectableText(
+                  script.script,
+                  style: const TextStyle(fontSize: 18, height: 1.5),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    } catch (_) {
+      if (mounted && revision == _revision) {
+        setState(
+          () => _error = 'Could not load this briefing. Please try again.',
+        );
+      }
+    }
+  }
+
   Future<void> _compose() async {
     final intent = await Navigator.of(context).push<SubmissionIntent>(
       MaterialPageRoute<SubmissionIntent>(
@@ -347,16 +352,11 @@ class _BriefingsHomeState extends State<BriefingsHome> {
       _error = null;
     });
     try {
-      final submission = await widget.api.submit(intent);
-      final entry = BriefingEntry(
-        resourceId: submission.resourceId,
-        title: intent.title.trim(),
-        submittedAt: DateTime.now().toUtc(),
-        withAudio: intent.withAudio,
-      );
-      await widget.journal.add(scope.workspaceId, scope.personId, entry);
+      await widget.api.submit(intent);
       if (!mounted) return;
-      setState(() => _entries = [entry, ..._entries]);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Submitted. Refresh after publication.')),
+      );
       await _refresh();
     } on BriefingsApiFailure catch (failure) {
       if (mounted) {
@@ -433,11 +433,13 @@ class _BriefingsHomeState extends State<BriefingsHome> {
         ),
       ],
     ),
-    floatingActionButton: FloatingActionButton.extended(
-      onPressed: _signingOut ? null : () => unawaited(_compose()),
-      icon: const Icon(Icons.edit_note),
-      label: const Text('New briefing'),
-    ),
+    floatingActionButton: kDebugMode && widget.developerCompose
+        ? FloatingActionButton.extended(
+            onPressed: _signingOut ? null : () => unawaited(_compose()),
+            icon: const Icon(Icons.edit_note),
+            label: const Text('New briefing'),
+          )
+        : null,
     body: _loading
         ? const Center(child: CircularProgressIndicator())
         : _entries.isEmpty
@@ -479,7 +481,7 @@ class _BriefingsHomeState extends State<BriefingsHome> {
   );
 
   Widget _empty() => Center(
-    child: Padding(
+    child: SingleChildScrollView(
       padding: const EdgeInsets.all(32),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -487,23 +489,18 @@ class _BriefingsHomeState extends State<BriefingsHome> {
           const ProsodyMark(size: 72),
           const SizedBox(height: 28),
           Text(
-            'A little quiet, for now.',
+            _error == null ? 'Your inbox is empty' : 'Inbox unavailable',
+            textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.headlineMedium,
           ),
           const SizedBox(height: 16),
-          const Text(
-            'Submit your first briefing and it will appear here once it is '
-            'published. Nothing is shown until the service has really prepared it.',
-            textAlign: TextAlign.center,
-          ),
-          if (_error != null) ...[
-            const SizedBox(height: 16),
-            Text(
-              _error!,
+          if (_error == null)
+            const Text(
+              'Briefings sent to you will appear here.',
               textAlign: TextAlign.center,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
-          ],
+            )
+          else
+            _errorBanner(),
           const SizedBox(height: 24),
           OutlinedButton(
             onPressed: () => unawaited(_refresh()),
@@ -519,7 +516,7 @@ class _BriefingsHomeState extends State<BriefingsHome> {
     return Card(
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
-        onTap: playable ? () => unawaited(_play(entry)) : null,
+        onTap: () => unawaited(playable ? _play(entry) : _readScript(entry)),
         child: Padding(
           padding: const EdgeInsets.all(20),
           child: Column(
@@ -534,6 +531,11 @@ class _BriefingsHomeState extends State<BriefingsHome> {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
+                  ),
+                  IconButton(
+                    tooltip: 'Read briefing',
+                    onPressed: () => unawaited(_readScript(entry)),
+                    icon: const Icon(Icons.article_outlined),
                   ),
                   if (playable)
                     const Icon(Icons.play_circle_outline_rounded, size: 28),

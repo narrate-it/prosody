@@ -25,6 +25,28 @@ void main() {
     positionMs: positionMs,
   );
 
+  test('server membership replaces the snapshot and only matching audio keeps progress', () async {
+    final item = entry('a')
+        .copyWith(audioSha256: 'a' * 64, audioPublishedAt: DateTime.utc(2026));
+    await journal.add(workspace, person, entry('removed'));
+    await journal.add(
+      workspace,
+      person,
+      item.copyWith(positionMs: 3300, completed: true),
+    );
+    final refreshed = await journal.syncInbox(workspace, person, [item]);
+    expect(refreshed.single.positionMs, 3300);
+    expect(refreshed.single.completed, isTrue);
+    await journal.syncInbox(workspace, person, [
+      item.copyWith(audioSha256: 'b' * 64),
+    ]);
+    final changed = (await journal.load(workspace, person)).single;
+    expect(changed.completed, isFalse);
+    expect(changed.positionMs, 0);
+    await journal.syncInbox(workspace, person, []);
+    expect(await journal.load(workspace, person), isEmpty);
+  });
+
   test('a missing journal is empty, never fabricated', () async {
     expect(await journal.load(workspace, person), isEmpty);
   });
@@ -52,8 +74,13 @@ void main() {
 
   test('updatePublished preserves persisted listening progress', () async {
     await journal.add(workspace, person, entry('a'));
-    await journal.saveProgress(workspace, person, 'a',
-        positionMs: 4200, completed: false);
+    await journal.saveProgress(
+      workspace,
+      person,
+      'a',
+      positionMs: 4200,
+      completed: false,
+    );
     // A refresh observes newly published state but must not clobber progress.
     final published = entry('a').copyWith(
       title: 'Renamed',
@@ -70,8 +97,13 @@ void main() {
 
   test('saveProgress persists local listening position', () async {
     await journal.add(workspace, person, entry('a'));
-    await journal.saveProgress(workspace, person, 'a',
-        positionMs: 4200, completed: false);
+    await journal.saveProgress(
+      workspace,
+      person,
+      'a',
+      positionMs: 4200,
+      completed: false,
+    );
     expect((await journal.load(workspace, person)).single.positionMs, 4200);
   });
 

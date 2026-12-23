@@ -132,8 +132,8 @@ func TestOperationsRoutesRegisterAgainstAMOSRouter(t *testing.T) {
 	}
 	rt := &operationsRuntime{}
 	routes := rt.routes()
-	if len(routes) != 5 {
-		t.Fatalf("expected 5 operations routes, got %d", len(routes))
+	if len(routes) != 6 {
+		t.Fatalf("expected 6 operations routes, got %d", len(routes))
 	}
 	for _, route := range routes {
 		if !route.RequireSession {

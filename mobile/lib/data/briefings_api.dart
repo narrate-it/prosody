@@ -64,12 +64,13 @@ class BriefingsApi {
     } catch (_) {}
   }
 
-  Never _denied(int status) => throw BriefingsApiFailure(status, switch (status) {
-    401 => 'Your session has expired. Sign in again.',
-    403 => 'You no longer have access to this space.',
-    429 => 'Please wait a moment and try again.',
-    _ => 'Could not complete this request. Please try again.',
-  });
+  Never _denied(int status) =>
+      throw BriefingsApiFailure(status, switch (status) {
+        401 => 'Your session has expired. Sign in again.',
+        403 => 'You no longer have access to this space.',
+        429 => 'Please wait a moment and try again.',
+        _ => 'Could not complete this request. Please try again.',
+      });
 
   Future<Map<String, dynamic>> _json(http.StreamedResponse response) async {
     final bytes = await collectBoundedBody(
@@ -110,7 +111,8 @@ class BriefingsApi {
           'prompt_tokens': catalog.speechPromptTokens,
           'max_completion_tokens': catalog.speechMaxCompletionTokens,
           'prompt_price_micro_usd_per_million': catalog.speechPromptPrice,
-          'completion_price_micro_usd_per_million': catalog.speechCompletionPrice,
+          'completion_price_micro_usd_per_million':
+              catalog.speechCompletionPrice,
         },
     };
     final request = http.Request('POST', _url('/briefings/submit'))
@@ -139,10 +141,68 @@ class BriefingsApi {
     }
     final value = await _json(response);
     final resource = value['resource_id'], job = value['job_id'];
-    if (resource is! String || resource.isEmpty || job is! String || job.isEmpty) {
+    if (resource is! String ||
+        resource.isEmpty ||
+        job is! String ||
+        job.isEmpty) {
       throw const FormatException('Invalid submission acknowledgement');
     }
     return Submission(resource, job);
+  }
+
+  Future<List<BriefingEntry>> inbox(BriefingsContext scope) async {
+    final response = await _read('GET', '/briefings/inbox', null);
+    if (response.statusCode != 200) {
+      _discard(response);
+      _denied(response.statusCode);
+    }
+    final body = await _json(response);
+    if (body['workspace_id'] != scope.workspaceId ||
+        body['person_id'] != scope.personId) {
+      _denied(403);
+    }
+    final items = body['items'];
+    if (items is! List || items.length > 500) {
+      throw const FormatException('Invalid inbox');
+    }
+    final seen = <String>{};
+    final result = <BriefingEntry>[];
+    for (final item in items) {
+      if (item is! Map<String, dynamic>) {
+        throw const FormatException('Invalid inbox item');
+      }
+      final id = item['resource_id'], title = item['title'];
+      final published = DateTime.tryParse(item['published_at'] as String);
+      final sha = item['audio_sha256'];
+      final stamp = item['audio_published_at'];
+      final audio = stamp == null ? null : DateTime.tryParse(stamp as String);
+      if (id is! String ||
+          !RegExp(r'^[0-9a-f-]{36}$').hasMatch(id) ||
+          !seen.add(id) ||
+          title is! String ||
+          published == null ||
+          !published.isUtc ||
+          (sha == null) != (stamp == null) ||
+          (sha != null &&
+              (sha is! String ||
+                  !RegExp(r'^[0-9a-f]{64}$').hasMatch(sha) ||
+                  audio == null ||
+                  !audio.isUtc))) {
+        throw const FormatException('Invalid inbox metadata');
+      }
+      result.add(
+        BriefingEntry(
+          resourceId: id,
+          title: title,
+          submittedAt: published,
+          scriptPublishedAt: published,
+          withAudio: audio != null,
+          audioPublishedAt: audio,
+          audioSha256: sha as String?,
+        ),
+      );
+    }
+    return result;
   }
 
   /// Reads the published script, or null when the server reports it unpublished
@@ -221,9 +281,8 @@ class BriefingsApi {
   /// (a HEAD request is not routed and returns 404), so this issues a GET, reads
   /// the artifact headers, and cancels the body WITHOUT downloading the mp3.
   /// Returns the artifact hash + published instant, or null when unpublished.
-  Future<({String sha256, DateTime publishedAt, int bytes})?> publishedAudioMeta(
-    String resourceId,
-  ) async {
+  Future<({String sha256, DateTime publishedAt, int bytes})?>
+  publishedAudioMeta(String resourceId) async {
     final response = await _get('/briefings/audio/published', resourceId);
     if (response.statusCode == 404) {
       _discard(response);
@@ -251,22 +310,30 @@ class BriefingsApi {
   Future<http.StreamedResponse> _read(
     String method,
     String path,
-    String resourceId,
+    String? resourceId,
   ) async {
-    if (!RegExp(r'^[0-9a-f-]{36}$').hasMatch(resourceId)) {
+    if (resourceId != null &&
+        !RegExp(r'^[0-9a-f-]{36}$').hasMatch(resourceId)) {
       throw ArgumentError('Invalid briefing resource id');
     }
     final cookie = session.cookie;
     if (cookie == null) {
-      throw const BriefingsApiFailure(401, 'Your session has expired. Sign in again.');
+      throw const BriefingsApiFailure(
+        401,
+        'Your session has expired. Sign in again.',
+      );
     }
-    final request = http.Request(method, _url(path, {'resource': resourceId}))
-      ..followRedirects = false
-      ..headers.addAll({
-        'Accept': 'application/json',
-        'Origin': origin.toString(),
-        'Cookie': '${BriefingsSession.sessionCookieName}=$cookie',
-      });
+    final request =
+        http.Request(
+            method,
+            _url(path, resourceId == null ? null : {'resource': resourceId}),
+          )
+          ..followRedirects = false
+          ..headers.addAll({
+            'Accept': 'application/json',
+            'Origin': origin.toString(),
+            'Cookie': '${BriefingsSession.sessionCookieName}=$cookie',
+          });
     return _client.send(request).timeout(const Duration(seconds: 60));
   }
 

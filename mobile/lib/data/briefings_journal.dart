@@ -7,10 +7,19 @@ import 'briefings_models.dart';
 /// The local briefing storage contract. The production implementation is a
 /// private on-device journal; tests may substitute an in-memory store.
 abstract interface class BriefingsStore {
+  Future<List<BriefingEntry>> syncInbox(
+    String workspace,
+    String person,
+    List<BriefingEntry> items,
+  );
   Future<List<BriefingEntry>> load(String workspace, String person);
   Future<void> add(String workspace, String person, BriefingEntry entry);
   Future<void> update(String workspace, String person, BriefingEntry entry);
-  Future<void> updatePublished(String workspace, String person, BriefingEntry entry);
+  Future<void> updatePublished(
+    String workspace,
+    String person,
+    BriefingEntry entry,
+  );
   Future<void> saveProgress(
     String workspace,
     String person,
@@ -23,13 +32,28 @@ abstract interface class BriefingsStore {
   Future<void> clearAudio();
 }
 
-/// Local, per-workspace/person journal of submitted briefing resources and their
-/// last observed published state + listening position. The live operations
-/// surface exposes no list or progress route, so the app keeps the resource ids
-/// it submitted and re-reads each published state from the server. This file is
-/// private to the app container; it is never a fabricated feed and never leaves
-/// the device. Cached audio bytes are private files named by their artifact hash
-/// and are deleted on sign-out.
+/// Server publication determines membership and order. Listening state belongs
+/// to one rendition and must not transfer to a replacement recording.
+List<BriefingEntry> mergeInbox(
+  List<BriefingEntry> items,
+  List<BriefingEntry> saved,
+) {
+  final previous = {for (final entry in saved) entry.resourceId: entry};
+  return items.map((item) {
+    final old = previous[item.resourceId];
+    if (old == null || !item.playable || old.audioSha256 != item.audioSha256) {
+      return item;
+    }
+    return item.copyWith(
+      positionMs: old.positionMs,
+      completed: old.completed,
+      audioBytes: old.audioBytes,
+      audioDurationMs: old.audioDurationMs,
+    );
+  }).toList();
+}
+
+/// Private per-person snapshot and device listening progress.
 class BriefingsJournal implements BriefingsStore {
   final Directory root;
   BriefingsJournal(this.root);
@@ -103,8 +127,27 @@ class BriefingsJournal implements BriefingsStore {
       'version': 1,
       'entries': entries.map((e) => e.toJson()).toList(),
     });
+    if (utf8.encode(payload).length > _maxFileBytes) {
+      throw const FormatException('Briefing journal is too large');
+    }
     await temp.writeAsString(payload, flush: true);
     await temp.rename(file.path);
+  }
+
+  @override
+  Future<List<BriefingEntry>> syncInbox(
+    String workspace,
+    String person,
+    List<BriefingEntry> items,
+  ) async {
+    late List<BriefingEntry> snapshot;
+    await _serialized(_scope(workspace, person), () async {
+      final saved = await load(workspace, person);
+      snapshot = mergeInbox(items, saved);
+      if (saved.isEmpty && items.isEmpty) return;
+      await _write(workspace, person, snapshot);
+    });
+    return snapshot;
   }
 
   /// Appends a newly submitted resource (newest first). Idempotent by id.
