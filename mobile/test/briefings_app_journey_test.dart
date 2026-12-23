@@ -207,8 +207,8 @@ void main() {
         find.widgetWithText(TextField, 'Account email'),
         'person@example.test',
       );
-      await tester.ensureVisible(find.text('Email me a code'));
-      await tester.tap(find.text('Email me a code'));
+      await tester.ensureVisible(find.text('Continue'));
+      await tester.tap(find.text('Continue'));
       await settle(tester);
       expect(find.text('Verification code'), findsOneWidget);
       expect(
@@ -264,8 +264,8 @@ void main() {
         find.widgetWithText(TextField, 'Account email'),
         'person@example.test',
       );
-      await tester.ensureVisible(find.text('Email me a code'));
-      await tester.tap(find.text('Email me a code'));
+      await tester.ensureVisible(find.text('Continue'));
+      await tester.tap(find.text('Continue'));
       await settle(tester);
       await tester.enterText(
         find.widgetWithText(TextField, 'Verification code'),

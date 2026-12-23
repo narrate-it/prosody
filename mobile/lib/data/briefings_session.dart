@@ -196,7 +196,7 @@ class BriefingsSession {
     final response = await _send(
       'POST',
       '/magic-link',
-      body: {'email': address, 'app_code': true},
+      body: {'email': address, 'app_code': true, 'create_if_verified': true},
     );
     if (response.statusCode != 202) {
       _discard(response);
