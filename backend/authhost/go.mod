@@ -3,7 +3,7 @@ module github.com/narrate-it/prosody/backend/authhost
 go 1.27.0
 
 require (
-	github.com/ajent-social/amos v0.0.0-20261223022013-825d30afc492
+	github.com/ajent-social/amos v0.0.0-20261223083034-081aa80fcc4b
 	github.com/google/uuid v1.6.0
 )
 

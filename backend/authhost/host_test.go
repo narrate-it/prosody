@@ -30,7 +30,7 @@ func TestCompanyRecipe(t *testing.T) {
 	if p.OrganizationCreation != nil || p.MCP != nil || p.NativeAcceptedWorkRuntime != nil || len(p.NativeExtensions) != 0 || len(p.NativeFiniteReads) != 0 || p.NativeApplication != nil || p.Application != nil || p.Protocol != nil || p.NativePersonalOperations != nil || p.NativePersonalTOTP != nil || p.NativePersonalCheckout != nil || len(p.Routes) != 0 || len(p.AuthenticatedConsumerCallbacks) != 0 {
 		t.Fatal("unselected host capabilities enabled")
 	}
-	if p.NativeMethods == nil {
+	if p.NativeMethods == nil || !p.NativeMethods.OpenEmailEnrollment {
 		t.Fatal("native passwordless methods not selected")
 	}
 	if p.AuthReturnPolicy == nil || p.AuthReturnPolicy.Default != "/" || len(p.AuthReturnPolicy.Allowed) != 1 || p.AuthReturnPolicy.Allowed[0] != "/" {

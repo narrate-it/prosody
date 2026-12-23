@@ -112,14 +112,14 @@ class _BriefingsSignInState extends State<BriefingsSignIn> {
             ),
             const SizedBox(height: 28),
             Text(
-              _sent ? 'Check your email' : 'Sign in to Prosody',
+              _sent ? 'Check your email' : 'Welcome to Prosody',
               style: Theme.of(context).textTheme.headlineMedium,
             ),
             const SizedBox(height: 12),
             Text(
               _sent
                   ? 'Enter the six-digit code sent to ${_email.text.trim()}.'
-                  : 'We’ll email you a six-digit code.',
+                  : 'We’ll email you a six-digit code to sign in. New here? Enter the code to create your account.',
               style: const TextStyle(fontSize: 16, height: 1.5),
             ),
             const SizedBox(height: 28),
@@ -139,7 +139,7 @@ class _BriefingsSignInState extends State<BriefingsSignIn> {
               const SizedBox(height: 16),
               FilledButton(
                 onPressed: _busy ? null : _request,
-                child: const Text('Email me a code'),
+                child: const Text('Continue'),
               ),
               TextButton.icon(
                 onPressed: _busy

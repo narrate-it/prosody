@@ -65,6 +65,7 @@ void main() {
     final client = MockClient((request) async {
       if (request.url.path == '/magic-link') {
         expect(jsonDecode(request.body)['app_code'], true);
+        expect(jsonDecode(request.body)['create_if_verified'], true);
         return http.Response(
           '{}',
           202,
