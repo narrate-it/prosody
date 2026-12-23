@@ -3,7 +3,7 @@ module github.com/narrate-it/prosody/backend/seslink
 go 1.27.0
 
 require (
-	github.com/ajent-social/amos v0.0.0-20261217220538-ee25f30144b0
+	github.com/ajent-social/amos v0.0.0-20261223022013-825d30afc492
 	github.com/aws/aws-sdk-go-v2 v1.47.3
 	github.com/aws/aws-sdk-go-v2/config v1.33.6
 	github.com/aws/aws-sdk-go-v2/service/sqs v1.42.16
