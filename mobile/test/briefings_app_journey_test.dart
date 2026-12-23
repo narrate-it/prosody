@@ -15,9 +15,12 @@ import 'package:prosody/ui/briefings_signin.dart';
 
 class _Audio extends Fake implements audio.AudioPlayer {
   @override
-  Future<Duration?> setFilePath(String path,
-      {Duration? initialPosition, bool preload = true, dynamic tag}) async =>
-      const Duration(seconds: 8);
+  Future<Duration?> setFilePath(
+    String path, {
+    Duration? initialPosition,
+    bool preload = true,
+    dynamic tag,
+  }) async => const Duration(seconds: 8);
   @override
   Future<void> stop() async {}
   @override
@@ -69,18 +72,18 @@ void main() {
         .setMockMethodCallHandler(audioSessionChannel, (call) async => null);
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(bridge, (call) async {
-      final args = (call.arguments as Map).cast<String, dynamic>();
-      final binding = args['binding'] as String;
-      if (call.method == 'read') return keychain[binding];
-      if (call.method == 'write') {
-        keychain[binding] = {
-          'token': args['token'] as String,
-          'expires': args['expires'] as String,
-        };
-      }
-      if (call.method == 'delete') keychain.remove(binding);
-      return null;
-    });
+          final args = (call.arguments as Map).cast<String, dynamic>();
+          final binding = args['binding'] as String;
+          if (call.method == 'read') return keychain[binding];
+          if (call.method == 'write') {
+            keychain[binding] = {
+              'token': args['token'] as String,
+              'expires': args['expires'] as String,
+            };
+          }
+          if (call.method == 'delete') keychain.remove(binding);
+          return null;
+        });
   });
   tearDown(() async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -106,14 +109,17 @@ void main() {
     }
   }
 
-
-  testWidgets('default composition stays unavailable with no platform IO',
-      (tester) async {
+  testWidgets('default composition stays unavailable with no platform IO', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       app.BriefingsApp.fromReleaseInputs(playback: _Playback()),
     );
     await settle(tester);
-    expect(find.text('Sign-in is not available in this build.'), findsOneWidget);
+    expect(
+      find.text('Sign-in is not available in this build.'),
+      findsOneWidget,
+    );
     expect(find.byType(BriefingsHome), findsNothing);
     expect(find.byType(BriefingsSignIn), findsNothing);
   });
@@ -128,42 +134,50 @@ void main() {
       ),
     );
     await settle(tester);
-    expect(find.text('Sign-in is not available in this build.'), findsOneWidget);
+    expect(
+      find.text('Sign-in is not available in this build.'),
+      findsOneWidget,
+    );
     expect(find.byType(BriefingsSignIn), findsNothing);
   });
 
-  testWidgets('complete binding restores signed-out and shows magic-link sign-in',
-      (tester) async {
-    final widget = configured(_Playback());
-    expect(widget.session, isA<BriefingsSession>());
-    await tester.pumpWidget(widget);
-    await settle(tester);
-    expect(find.byType(BriefingsSignIn), findsOneWidget);
-    expect(find.byType(BriefingsHome), findsNothing);
-  });
+  testWidgets(
+    'complete binding restores signed-out and shows email code sign-in',
+    (tester) async {
+      final widget = configured(_Playback());
+      expect(widget.session, isA<BriefingsSession>());
+      await tester.pumpWidget(widget);
+      await settle(tester);
+      expect(find.byType(BriefingsSignIn), findsOneWidget);
+      expect(find.byType(BriefingsHome), findsNothing);
+    },
+  );
 
-  testWidgets('accepted magic-link sign-in opens the live operations home',
-      (tester) async {
+  testWidgets('accepted email code sign-in opens the live operations home', (
+    tester,
+  ) async {
     final requests = <http.Request>[];
     final transport = MockClient((request) async {
       requests.add(request);
-      expect(request.followRedirects, isFalse);
+      expectSync(request.followRedirects, isFalse);
       switch (request.url.path) {
         case '/magic-link':
-          expect(request.headers['Origin'], origin);
+          expectSync(request.headers['Origin'], origin);
           return http.Response(
             '{"code":"identity.magic_link.accepted","message":"Request received.","request_id":"r"}',
             202,
             headers: {
-              'set-cookie':
-                  '__Host-amos_magic_01a28633-6a90-78b3-8cfe-ba9465f8dc65=flow; Max-Age=1800',
+              'set-cookie': '__Host-amos_magic_01a28633-6a90-78b3-8cfe-ba9465f8dc65=flow; Max-Age=1800',
             },
           );
         case '/magic-link/confirm':
           final body = jsonDecode(request.body) as Map<String, dynamic>;
-          expect(body['challenge_id'],
-              '01a28633-6a90-78b3-8cfe-ba9465f8dc65');
-          expect(body['token'], 'tok');
+          expectSync(
+            body['challenge_id'],
+            '01a28633-6a90-78b3-8cfe-ba9465f8dc65',
+          );
+          expectSync(body['code'], '012345');
+          expectSync(body.containsKey('token'), isFalse);
           return http.Response(
             '{"authenticated":true,"assurance":"aal1","csrf_token":"c"}',
             200,
@@ -173,7 +187,7 @@ void main() {
             },
           );
         case '/briefings/session':
-          expect(
+          expectSync(
             request.headers['Cookie'],
             '${BriefingsSession.sessionCookieName}=$cookie',
           );
@@ -193,16 +207,20 @@ void main() {
         find.widgetWithText(TextField, 'Account email'),
         'person@example.test',
       );
-      await tester.ensureVisible(find.text('Email me a link'));
-      await tester.tap(find.text('Email me a link'));
+      await tester.ensureVisible(find.text('Email me a code'));
+      await tester.tap(find.text('Email me a code'));
       await settle(tester);
-      expect(find.text('Sign-in link'), findsOneWidget);
-      await tester.enterText(
-        find.widgetWithText(TextField, 'Sign-in link'),
-        '$origin/magic-link?challenge=01a28633-6a90-78b3-8cfe-ba9465f8dc65&token=tok',
+      expect(find.text('Verification code'), findsOneWidget);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).autofillHints,
+        contains(AutofillHints.oneTimeCode),
       );
-      await tester.ensureVisible(find.text('Continue'));
-      await tester.tap(find.text('Continue'));
+      await tester.enterText(find.byType(TextField), '01234');
+      expect(requests, hasLength(1));
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Verification code'),
+        '012345',
+      );
       await settle(tester);
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 300)),
@@ -221,16 +239,16 @@ void main() {
     }, () => transport);
   });
 
-  testWidgets('a denied confirm stays signed out with a safe error',
-      (tester) async {
+  testWidgets('a denied confirm stays signed out with a safe error', (
+    tester,
+  ) async {
     final transport = MockClient((request) async {
       if (request.url.path == '/magic-link') {
         return http.Response(
           '{"code":"identity.magic_link.accepted","message":"Request received.","request_id":"r"}',
           202,
           headers: {
-            'set-cookie':
-                '__Host-amos_magic_01a28633-6a90-78b3-8cfe-ba9465f8dc65=flow; Max-Age=1800',
+            'set-cookie': '__Host-amos_magic_01a28633-6a90-78b3-8cfe-ba9465f8dc65=flow; Max-Age=1800',
           },
         );
       }
@@ -246,15 +264,13 @@ void main() {
         find.widgetWithText(TextField, 'Account email'),
         'person@example.test',
       );
-      await tester.ensureVisible(find.text('Email me a link'));
-      await tester.tap(find.text('Email me a link'));
+      await tester.ensureVisible(find.text('Email me a code'));
+      await tester.tap(find.text('Email me a code'));
       await settle(tester);
       await tester.enterText(
-        find.widgetWithText(TextField, 'Sign-in link'),
-        '$origin/magic-link?challenge=01a28633-6a90-78b3-8cfe-ba9465f8dc65&token=tok',
+        find.widgetWithText(TextField, 'Verification code'),
+        '012345',
       );
-      await tester.ensureVisible(find.text('Continue'));
-      await tester.tap(find.text('Continue'));
       await settle(tester);
       expect(find.byType(BriefingsHome), findsNothing);
       expect(find.byType(BriefingsSignIn), findsOneWidget);

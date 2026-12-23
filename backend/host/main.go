@@ -149,6 +149,13 @@ func run() error {
 		fmt.Println("host: application operations disabled (no ops.json custody)")
 	}
 
+	if prefix := os.Getenv("PROSODY_IOS_APP_PREFIX"); prefix != "" {
+		route, err := authhost.AppleAssociation(prefix)
+		if err != nil {
+			return err
+		}
+		cfg.Routes = append(cfg.Routes, route)
+	}
 	addr := os.Getenv("PROSODY_LISTEN")
 	if addr == "" {
 		addr = ":443"

@@ -21,7 +21,9 @@ class BriefingsContext {
   });
 
   factory BriefingsContext.fromJson(Map<String, dynamic> j) {
-    final csrf = j['csrf'], workspace = j['workspace_id'], person = j['person_id'];
+    final csrf = j['csrf'],
+        workspace = j['workspace_id'],
+        person = j['person_id'];
     if (csrf is! String ||
         csrf.isEmpty ||
         workspace is! String ||
@@ -30,7 +32,11 @@ class BriefingsContext {
         person.isEmpty) {
       throw const FormatException('Invalid briefings session');
     }
-    return BriefingsContext(csrf: csrf, workspaceId: workspace, personId: person);
+    return BriefingsContext(
+      csrf: csrf,
+      workspaceId: workspace,
+      personId: person,
+    );
   }
 }
 
@@ -44,7 +50,7 @@ class BriefingsSessionFailure implements Exception {
 /// Cookie-session client for the LIVE briefing operations lane. The native
 /// `/briefings/*` routes are `RequireSession` (native `__Host-amos_session`
 /// cookie + CSRF + Origin), NOT Bearer. Sign-in is the native passwordless
-/// magic-link flow: request a link, then confirm the emailed link in-app so the
+/// email flow: confirm the code or associated link in-app so the
 /// session cookie lands in THIS app's jar (a Safari tap would cookie Safari).
 ///
 /// The opaque session cookie is persisted in a bounded Keychain slot named by
@@ -91,7 +97,8 @@ class BriefingsSession {
   /// PKCE native-session binding so the two never collide).
   String get binding => jsonEncode([origin.toString(), 'briefings.cookie.v1']);
 
-  bool get signedIn => _cookie != null && _expires != null && _expires!.isAfter(_now());
+  bool get signedIn =>
+      _cookie != null && _expires != null && _expires!.isAfter(_now());
   String? get cookie => signedIn ? _cookie : null;
   BriefingsContext? get cachedContext => _context;
 
@@ -127,16 +134,22 @@ class BriefingsSession {
     Object? body,
     bool cookie = false,
     String? csrf,
+    String? ceremony,
     Duration timeout = const Duration(seconds: 30),
   }) async {
     final request = http.Request(method, _url(path, query))
       ..followRedirects = false
       ..headers['Accept'] = 'application/json'
       ..headers['Origin'] = origin.toString();
-    if (cookie && _cookie != null) {
+    if (ceremony != null) {
+      request.headers['Cookie'] = '__Host-amos_passkey=$ceremony';
+    } else if (cookie && _cookie != null) {
       request.headers['Cookie'] = '$sessionCookieName=$_cookie';
-    } else if (_flowCookie != null && _flowChallenge != null) {
-      request.headers['Cookie'] = '$_flowCookiePrefix$_flowChallenge=$_flowCookie';
+    } else if (path == '/magic-link/confirm' &&
+        _flowCookie != null &&
+        _flowChallenge != null) {
+      request.headers['Cookie'] =
+          '$_flowCookiePrefix$_flowChallenge=$_flowCookie';
     }
     if (csrf != null) request.headers['X-CSRF-Token'] = csrf;
     if (body != null) {
@@ -172,7 +185,7 @@ class BriefingsSession {
   }
 
   /// Requests a magic sign-in link for a verified account. The flow cookie is
-  /// retained in memory only; it binds the later confirm to this app/browser.
+  /// saved in a separate, expiring Keychain slot; it binds the later confirm to this app/browser.
   Future<void> requestLink(String email) async {
     final address = email.trim();
     if (address.isEmpty ||
@@ -180,13 +193,17 @@ class BriefingsSession {
         !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(address)) {
       throw const BriefingsSessionFailure('Enter a valid email address.');
     }
-    final response = await _send('POST', '/magic-link', body: {'email': address});
+    final response = await _send(
+      'POST',
+      '/magic-link',
+      body: {'email': address, 'app_code': true},
+    );
     if (response.statusCode != 202) {
       _discard(response);
       throw BriefingsSessionFailure(switch (response.statusCode) {
         429 => 'Too many sign-in links. Please wait a moment and try again.',
         400 => 'That email address could not be used to sign in.',
-        _ => 'Could not send a sign-in link. Please try again.',
+        _ => 'Could not send a code. Please try again.',
       });
     }
     final setCookie = response.headers['set-cookie'];
@@ -200,36 +217,79 @@ class BriefingsSession {
         ? null
         : _cookieValue(setCookie, '$_flowCookiePrefix${flowName.group(1)}');
     if (flowName == null || value == null || value.isEmpty) {
-      throw const BriefingsSessionFailure('Sign-in link was not admitted.');
+      throw const BriefingsSessionFailure(
+        'Could not start sign-in. Please try again.',
+      );
     }
     _flowChallenge = flowName.group(1);
     _flowCookie = value;
-    final maxAge = _maxAge(setCookie, '$_flowCookiePrefix$_flowChallenge') ?? 1800;
+    final maxAge =
+        _maxAge(setCookie, '$_flowCookiePrefix$_flowChallenge') ?? 1800;
     _flowExpires = _now().add(Duration(seconds: maxAge));
+    await _bridge.invokeMethod<void>('write', {
+      'binding': _pendingBinding,
+      'token': jsonEncode([_flowChallenge, value]),
+      'expires': _flowExpires!.toUtc().toIso8601String(),
+    });
   }
 
-  /// Confirms an emailed magic link pasted into the app. The link must target
-  /// this exact origin's `/magic-link` with a single challenge + token. The
-  /// confirm sets the session cookie in this app's jar.
-  Future<void> confirmLink(String pastedLink) async {
-    if (_busy) throw const BriefingsSessionFailure('Sign-in already in progress.');
+  String get _pendingBinding => '$binding.pending';
+
+  Future<void> confirmCode(String code) async {
+    if (!RegExp(r'^[0-9]{6}$').hasMatch(code) ||
+        _flowChallenge == null ||
+        _flowCookie == null ||
+        _flowExpires?.isAfter(_now()) != true) {
+      throw const BriefingsSessionFailure('Request a new code and try again.');
+    }
+    await _confirm({'challenge_id': _flowChallenge, 'code': code});
+  }
+
+  Future<void> confirmLink(String pastedLink, {bool associated = false}) async {
+    if (_busy) {
+      throw const BriefingsSessionFailure('Sign-in already in progress.');
+    }
     final uri = Uri.tryParse(pastedLink.trim());
     if (uri == null ||
         uri.scheme != 'https' ||
         uri.host != origin.host ||
+        uri.port != origin.port ||
         uri.path != '/magic-link' ||
+        (associated &&
+            (uri.queryParametersAll['app']?.length != 1 ||
+                uri.queryParameters['app'] != '1')) ||
         uri.hasFragment ||
         uri.userInfo.isNotEmpty ||
         uri.queryParametersAll['challenge']?.length != 1 ||
         uri.queryParametersAll['token']?.length != 1) {
       throw const BriefingsSessionFailure(
-        'Paste the full sign-in link from your email.',
+        'This sign-in link is invalid. Request a new code.',
       );
     }
     final challenge = uri.queryParameters['challenge']!;
     final token = uri.queryParameters['token']!;
     if (!RegExp(r'^[0-9a-f-]{36}$').hasMatch(challenge) || token.isEmpty) {
       throw const BriefingsSessionFailure('That sign-in link is not valid.');
+    }
+    if (associated) {
+      if (_flowChallenge == null) {
+        final saved = await _bridge.invokeMapMethod<String, dynamic>('read', {
+          'binding': _pendingBinding,
+        });
+        if (saved != null) {
+          final flow = jsonDecode(saved['token'] as String) as List;
+          _flowChallenge = flow.first as String;
+          _flowCookie = flow.last as String;
+          _flowExpires = DateTime.tryParse(saved['expires'] as String);
+        }
+      }
+      if (_flowChallenge != challenge ||
+          _flowExpires?.isAfter(_now()) != true ||
+          _flowCookie == null) {
+        throw const BriefingsSessionFailure(
+          'Request a new code on this device.',
+        );
+      }
     }
     if (_flowChallenge != null &&
         _flowChallenge != challenge &&
@@ -239,61 +299,130 @@ class BriefingsSession {
         'This link is from a different sign-in request. Request a new link.',
       );
     }
+    await _confirm({
+      'challenge_id': challenge,
+      'token': token,
+      'confirm_different_device': !associated,
+    });
+  }
+
+  Future<void> _confirm(Map<String, dynamic> proof) async {
+    if (_busy) {
+      throw const BriefingsSessionFailure('Sign-in already in progress.');
+    }
     _busy = true;
     try {
-      final response = await _send(
-        'POST',
-        '/magic-link/confirm',
-        body: {
-          'challenge_id': challenge,
-          'token': token,
-          // The user explicitly pasted the link (mailbox control proven). The
-          // app jar may or may not still hold the matching flow cookie.
-          'confirm_different_device': true,
-        },
-      );
-      if (response.statusCode != 200) {
-        _discard(response);
-        throw BriefingsSessionFailure(switch (response.statusCode) {
-          401 => 'That sign-in link expired or was already used. Request a new one.',
-          403 => 'Sign-in could not be confirmed on this device.',
-          _ => 'Could not confirm sign-in. Please try again.',
-        });
-      }
-      final setCookie = response.headers['set-cookie'];
-      final value = _cookieValue(setCookie, sessionCookieName);
-      final body = await _json(response);
-      if (value == null ||
-          !RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(value) ||
-          body['authenticated'] != true) {
-        throw const BriefingsSessionFailure('Sign-in was not confirmed.');
-      }
-      final maxAge = _maxAge(setCookie, sessionCookieName) ?? 43200;
-      final expires = _now().add(Duration(seconds: maxAge));
-      await _bridge.invokeMethod<void>('write', {
-        'binding': binding,
-        'token': value,
-        'expires': expires.toUtc().toIso8601String(),
-      });
-      _cookie = value;
-      _expires = expires;
-      _context = null;
-      // Retain the confirm CSRF so sign-out can revoke even if a later
-      // /briefings/session read is unavailable.
-      final csrf = body['csrf_token'];
-      _csrf = csrf is String && csrf.isNotEmpty ? csrf : null;
-      _flowCookie = null;
-      _flowChallenge = null;
-      _flowExpires = null;
+      final response = await _send('POST', '/magic-link/confirm', body: proof);
+      await _accept(response, code: proof.containsKey('code'));
     } finally {
       _busy = false;
     }
   }
 
+  Future<void> signInWithPasskey() async {
+    if (_busy) {
+      throw const BriefingsSessionFailure('Sign-in already in progress.');
+    }
+    _busy = true;
+    try {
+      final begin = await _send('POST', '/passkeys/login/begin', body: {});
+      final ceremony = _cookieValue(
+        begin.headers['set-cookie'],
+        '__Host-amos_passkey',
+      );
+      if (begin.statusCode != 200 ||
+          ceremony == null ||
+          !RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(ceremony)) {
+        _discard(begin);
+        throw const BriefingsSessionFailure(
+          'Passkey unavailable. Try an email code.',
+        );
+      }
+      final options = (await _json(begin))['publicKey'] as Map;
+      if (options['rpId'] != origin.host || options['challenge'] is! String) {
+        throw const BriefingsSessionFailure('Invalid passkey request.');
+      }
+      final assertion = await _bridge.invokeMapMethod<String, dynamic>(
+        'passkey',
+        {'rp': origin.host, 'challenge': options['challenge']},
+      );
+      if (assertion == null) {
+        throw const BriefingsSessionFailure('Passkey sign-in cancelled.');
+      }
+      await _accept(
+        await _send(
+          'POST',
+          '/passkeys/login/finish',
+          body: assertion,
+          ceremony: ceremony,
+        ),
+        passkey: true,
+      );
+    } finally {
+      _busy = false;
+    }
+  }
+
+  Future<void> _accept(
+    http.StreamedResponse response, {
+    bool passkey = false,
+    bool code = false,
+  }) async {
+    if (response.statusCode != 200) {
+      _discard(response);
+      throw BriefingsSessionFailure(switch (response.statusCode) {
+        401 when code => 'That code is incorrect, expired or was already used. Try again or request a new code.',
+        401 when passkey => 'Passkey unavailable. Try an email code.',
+        401 =>
+          'That sign-in link expired or was already used. Request a new one.',
+        403 => 'Sign-in could not be confirmed on this device.',
+        _ => 'Could not confirm sign-in. Please try again.',
+      });
+    }
+    final setCookie = response.headers['set-cookie'];
+    final value = _cookieValue(setCookie, sessionCookieName);
+    final body = await _json(response);
+    if (value == null ||
+        !RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(value) ||
+        (passkey
+            ? body['status'] != 'signed_in'
+            : body['authenticated'] != true)) {
+      throw const BriefingsSessionFailure('Sign-in was not confirmed.');
+    }
+    final maxAge = _maxAge(setCookie, sessionCookieName) ?? 43200;
+    final expires = _now().add(Duration(seconds: maxAge));
+    await _bridge.invokeMethod<void>('write', {
+      'binding': binding,
+      'token': value,
+      'expires': expires.toUtc().toIso8601String(),
+    });
+    _cookie = value;
+    _expires = expires;
+    _context = null;
+    // Retain the confirm CSRF so sign-out can revoke even if a later
+    // /briefings/session read is unavailable.
+    final csrf = body['csrf_token'];
+    _csrf = csrf is String && csrf.isNotEmpty ? csrf : null;
+    try {
+      await cancelPending();
+    } on PlatformException {
+      // This session is already persisted. The server consumed the challenge.
+    }
+  }
+
+  Future<void> cancelPending() async {
+    await _bridge.invokeMethod<void>('delete', {'binding': _pendingBinding});
+    _flowCookie = null;
+    _flowChallenge = null;
+    _flowExpires = null;
+  }
+
   /// Restores a persisted cookie only after a live server validation. A 401 or
   /// expired record is cleared; transport failure leaves the record untouched.
   Future<bool> restore() async {
-    if (_busy) throw const BriefingsSessionFailure('Sign-in already in progress.');
+    if (_busy) {
+      throw const BriefingsSessionFailure('Sign-in already in progress.');
+    }
     _busy = true;
     try {
       _cookie = null;

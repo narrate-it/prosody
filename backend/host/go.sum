@@ -1,5 +1,7 @@
 github.com/ajent-social/amos v0.0.0-20261218002331-9975526e17cf h1:NVswfyaSMv4elWn4PEcQ88kTaLQpjC9/QdeDFgB/cxs=
 github.com/ajent-social/amos v0.0.0-20261218002331-9975526e17cf/go.mod h1:rE60DGSqItkTgCTOLkDB6bUWp2FPv3kNhJ+pYq8adWQ=
+github.com/ajent-social/amos v0.0.0-20261223022013-825d30afc492 h1:dLFcPkElhtieKdBnTw3EqdwTuosoN6MKVi2f2ep00GU=
+github.com/ajent-social/amos v0.0.0-20261223022013-825d30afc492/go.mod h1:rE60DGSqItkTgCTOLkDB6bUWp2FPv3kNhJ+pYq8adWQ=
 github.com/ajent-social/go v0.1.0 h1:SDFt0AwF0OY8xWr24NHseXMpBPnkZLMGVthve2wBrJs=
 github.com/ajent-social/go v0.1.0/go.mod h1:FtqImT8lHmSwtRvoS1Nx2QlFtsnxRj7bg69g/EfgohE=
 github.com/aws/aws-sdk-go-v2 v1.47.3 h1:HRoT/MkNi3bjO5xF4dCzLzvVmkvRGHj3/cLINDnJejk=

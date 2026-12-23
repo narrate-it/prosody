@@ -16,6 +16,9 @@ final class NativeSessionBridge: NSObject {
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor { window }
   }
   private var channel: FlutterMethodChannel
+  private var passkeyController: ASAuthorizationController?
+  private var passkeyResult: FlutterResult?
+  private var passkeyWindow: UIWindow?
   private var browser: ASWebAuthenticationSession?
   private var pending: FlutterResult?
   private var operation = UUID()
@@ -65,6 +68,26 @@ final class NativeSessionBridge: NSObject {
   private func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
     let args = call.arguments as? [String: Any] ?? [:]
     switch call.method {
+    case "passkey":
+      guard passkeyController == nil, pending == nil, let window = windowProvider(),
+            let rp = args["rp"] as? String, rp == "api.prosody.chat",
+            let raw = args["challenge"] as? String, raw.count <= 1024 else {
+        fail(result, "unavailable")
+        return
+      }
+      let base = raw.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+      guard let challenge = Data(base64Encoded: base + String(repeating: "=", count: (4 - base.count % 4) % 4)),
+            challenge.count >= 16 else { fail(result, "invalid_challenge"); return }
+      let provider = ASAuthorizationPlatformPublicKeyCredentialProvider(relyingPartyIdentifier: rp)
+      let request = provider.createCredentialAssertionRequest(challenge: challenge)
+      request.userVerificationPreference = .required
+      let controller = ASAuthorizationController(authorizationRequests: [request])
+      controller.delegate = self
+      controller.presentationContextProvider = self
+      passkeyController = controller
+      passkeyResult = result
+      passkeyWindow = window
+      controller.performRequests()
     case "proof":
       do {
         let verifier = try random()
@@ -136,5 +159,38 @@ final class NativeSessionBridge: NSObject {
       }
     default: result(FlutterMethodNotImplemented)
     }
+  }
+}
+
+extension NativeSessionBridge: ASAuthorizationControllerDelegate, ASAuthorizationControllerPresentationContextProviding {
+  func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor {
+    passkeyWindow ?? UIWindow()
+  }
+
+  private func finishPasskey(_ controller: ASAuthorizationController, _ value: Any) {
+    guard controller === passkeyController else { return }
+    let callback = passkeyResult
+    passkeyResult = nil
+    passkeyController = nil
+    passkeyWindow = nil
+    callback?(value)
+  }
+
+  func authorizationController(controller: ASAuthorizationController, didCompleteWithAuthorization authorization: ASAuthorization) {
+    guard let key = authorization.credential as? ASAuthorizationPlatformPublicKeyCredentialAssertion else {
+      finishPasskey(controller, FlutterError(code: "invalid_assertion", message: nil, details: nil))
+      return
+    }
+    let id = encoded(key.credentialID)
+    let response = ["authenticatorData": encoded(key.rawAuthenticatorData),
+                    "clientDataJSON": encoded(key.rawClientDataJSON),
+                    "signature": encoded(key.signature), "userHandle": encoded(key.userID)]
+    let assertion: [String: Any] = ["type": "public-key", "id": id, "rawId": id, "response": response]
+    finishPasskey(controller, assertion)
+  }
+
+  func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
+    let cancelled = (error as? ASAuthorizationError)?.code == .canceled
+    finishPasskey(controller, FlutterError(code: cancelled ? "cancelled" : "passkey_failed", message: nil, details: nil))
   }
 }
