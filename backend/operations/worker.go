@@ -85,6 +85,11 @@ func (s *Service) RunOne(ctx context.Context) (Report, error) {
 		return Report{}, nil
 	}
 	report := Report{Processed: true, JobID: job.ID, Kind: job.Kind, Action: job.Action}
+	if job.Kind == KindScript {
+		if err := s.resolveAgentPayload(ctx, &job); err != nil {
+			return report, err
+		}
+	}
 	switch {
 	case job.Kind == KindPlan:
 		err = s.advancePlan(ctx, job, &report)

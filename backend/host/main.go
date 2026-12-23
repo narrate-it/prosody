@@ -25,6 +25,7 @@ import (
 	"github.com/ajent-social/amos/storage"
 	"github.com/google/uuid"
 	"github.com/narrate-it/prosody/backend/authhost"
+	"github.com/narrate-it/prosody/backend/host/agent"
 	"github.com/narrate-it/prosody/backend/seslink"
 )
 
@@ -143,9 +144,18 @@ func run() error {
 		}
 		defer func() { _ = rt.db.Close() }()
 		cfg.Routes = rt.routes()
+		if os.Getenv("PROSODY_AGENT_MCP") == "1" {
+			cfg.MCP, err = agent.Config(rt.svc)
+			if err != nil {
+				return fmt.Errorf("MCP configuration: %w", err)
+			}
+		}
 		go rt.runWorker(ctx)
 		fmt.Println("host: application operations worker enabled (prosody.briefing lanes)")
 	} else {
+		if os.Getenv("PROSODY_AGENT_MCP") == "1" {
+			return errors.New("MCP requires operations")
+		}
 		fmt.Println("host: application operations disabled (no ops.json custody)")
 	}
 
