@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' as crypto;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -61,6 +63,7 @@ class _Audio extends Fake implements audio.AudioPlayer {
 class _MemoryStore implements BriefingsStore {
   final Map<String, List<BriefingEntry>> _entries = {};
   final Directory audioDir;
+  int writes = 0;
   _MemoryStore(this.audioDir);
   @override
   Future<List<BriefingEntry>> syncInbox(
@@ -111,6 +114,7 @@ class _MemoryStore implements BriefingsStore {
     String w,
     String p,
     String id, {
+    required String? renditionId,
     required int positionMs,
     required bool completed,
   }) async {
@@ -125,6 +129,7 @@ class _MemoryStore implements BriefingsStore {
   File audioFile(String sha) => File('${audioDir.path}/$sha.mp3');
   @override
   Future<File> writeAudio(String sha, List<int> bytes) async {
+    writes++;
     final f = audioFile(sha);
     await f.writeAsBytes(bytes, flush: true);
     return f;
@@ -246,6 +251,52 @@ void main() {
     for (var i = 0; i < 12; i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
+  }
+
+  for (final action in ['Refresh', 'Sign out']) {
+    testWidgets('delayed audio cannot play or cache after $action', (
+      tester,
+    ) async {
+      final bytes = [1, 2, 3];
+      final digest = crypto.sha256.convert(bytes).toString();
+      final delayed = Completer<http.Response>();
+      var downloading = false;
+      final client = router((request) async {
+        if (request.url.path == '/briefings/inbox') {
+          return inbox(downloading ? null : digest);
+        }
+        if (request.url.path == '/signout') return http.Response('{}', 200);
+        downloading = true;
+        return delayed.future;
+      });
+      final session = await signedIn(client);
+      final api = BriefingsApi(origin, session, client: client);
+      final playback = ProsodyPlayback(audioPlayer: _Audio());
+      await tester.pumpWidget(app(api, session, playback));
+      await settle(tester);
+      await tester.tap(find.text('Morning brief'));
+      await settle(tester);
+      expect(downloading, isTrue);
+      await tester.tap(find.byTooltip(action));
+      await settle(tester);
+      delayed.complete(
+        http.Response.bytes(
+          bytes,
+          200,
+          headers: {
+            'x-artifact-sha256': digest,
+            'x-published-at': '2026-12-18T02:01:00Z',
+            'content-type': 'audio/mpeg',
+          },
+        ),
+      );
+      await settle(tester);
+      expect(journal.writes, 0);
+      expect(playback.current, isNull);
+      await playback.dispose();
+      api.close();
+      session.close();
+    });
   }
 
   testWidgets(
@@ -550,6 +601,7 @@ void main() {
         'w',
         'p',
         resource,
+        renditionId: sha,
         positionMs: 4200,
         completed: false,
       );
@@ -623,6 +675,7 @@ void main() {
       'w',
       'p',
       resource,
+      renditionId: sha,
       positionMs: 4200,
       completed: false,
     );

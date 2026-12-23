@@ -46,6 +46,7 @@ class _BriefingsHomeState extends State<BriefingsHome> {
   String? _error;
   bool _denied = false;
   int _revision = 0;
+  int? _starting;
 
   @override
   void initState() {
@@ -94,9 +95,14 @@ class _BriefingsHomeState extends State<BriefingsHome> {
       setState(() => _loading = true);
       return _initialize();
     }
-    final revision = _revision;
+    final revision = ++_revision;
     setState(() => _refreshing = true);
     try {
+      if (_starting != null) {
+        _starting = null;
+        await widget.playback.stop();
+      }
+      if (!mounted || revision != _revision) return;
       final items = await widget.api.inbox(context);
       if (!mounted || revision != _revision) return;
       final updated = await widget.journal.syncInbox(
@@ -173,24 +179,40 @@ class _BriefingsHomeState extends State<BriefingsHome> {
         ],
       );
 
+  bool _current(BriefingEntry entry, int revision) =>
+      mounted &&
+      !_signingOut &&
+      revision == _revision &&
+      _entries.any(
+        (item) =>
+            item.resourceId == entry.resourceId &&
+            item.audioSha256 == entry.audioSha256,
+      );
+
   /// Ensures the private audio is fetched (with the session credential), hash
   /// verified, cached and duration-probed, then returns its playable briefing.
-  Future<Briefing?> _ensurePlayable(BriefingEntry entry) async {
+  Future<Briefing?> _ensurePlayable(BriefingEntry entry, int revision) async {
     final existing = _playable[entry.resourceId];
     if (existing != null) return existing;
     if (!entry.playable) return null;
     final file = widget.journal.audioFile(entry.audioSha256!);
     int? durationMs = entry.audioDurationMs;
-    if (!await file.exists() || durationMs == null) {
+    final exists = durationMs != null && await file.exists();
+    if (!_current(entry, revision)) return null;
+    if (!exists) {
       final published = await widget.api.publishedAudio(entry.resourceId);
-      if (published == null || published.sha256 != entry.audioSha256) {
+      if (!_current(entry, revision) ||
+          published == null ||
+          published.sha256 != entry.audioSha256) {
         return null;
       }
       final written = await widget.journal.writeAudio(
         published.sha256,
         published.bytes,
       );
+      if (!_current(entry, revision)) return null;
       durationMs = await _probeDuration(written);
+      if (!_current(entry, revision)) return null;
       if (durationMs == null || durationMs <= 0) return null;
       final updated = entry.copyWith(
         audioSha256: published.sha256,
@@ -206,6 +228,7 @@ class _BriefingsHomeState extends State<BriefingsHome> {
           updated,
         );
       }
+      if (!_current(entry, revision)) return null;
       if (mounted) {
         setState(() {
           final index = _entries.indexWhere(
@@ -238,10 +261,13 @@ class _BriefingsHomeState extends State<BriefingsHome> {
   }
 
   Future<void> _play(BriefingEntry entry) async {
+    if (_starting != null || _refreshing || _signingOut) return;
+    final revision = _revision;
+    _starting = revision;
     setState(() => _error = null);
     try {
-      final target = await _ensurePlayable(entry);
-      if (!mounted) return;
+      final target = await _ensurePlayable(entry, revision);
+      if (!_current(entry, revision)) return;
       if (target == null) {
         setState(() => _error = 'This briefing’s audio is not ready yet.');
         return;
@@ -271,7 +297,7 @@ class _BriefingsHomeState extends State<BriefingsHome> {
         positionMs = current.positionMs;
         completed = current.completed;
       }
-      if (!mounted) return;
+      if (!_current(entry, revision)) return;
       final resume = Duration(
         milliseconds: positionMs.clamp(0, target.duration.inMilliseconds),
       );
@@ -279,7 +305,8 @@ class _BriefingsHomeState extends State<BriefingsHome> {
         queue,
         initialPosition: completed ? Duration.zero : resume,
       );
-      if (!mounted) return;
+      if (!mounted || !_current(entry, revision)) return;
+      _starting = null;
       await Navigator.of(context).push<void>(
         MaterialPageRoute<void>(
           builder: (_) => BriefingsPlayer(handler: widget.playback),
@@ -287,20 +314,22 @@ class _BriefingsHomeState extends State<BriefingsHome> {
       );
       // The player popped: reload journaled progress so the list reflects what
       // the recorder persisted during playback.
-      if (!mounted || scope == null) return;
+      if (!_current(entry, revision) || scope == null) return;
       final refreshed = await widget.journal.load(
         scope.workspaceId,
         scope.personId,
       );
-      if (!mounted) return;
+      if (!_current(entry, revision)) return;
       setState(() => _entries = refreshed);
       _rebuildCachedPlayable();
     } on BriefingsApiFailure catch (failure) {
-      if (mounted) setState(() => _error = failure.message);
+      if (_current(entry, revision)) setState(() => _error = failure.message);
     } catch (_) {
-      if (mounted) {
+      if (_current(entry, revision)) {
         setState(() => _error = 'Could not start playback. Please try again.');
       }
+    } finally {
+      if (_starting == revision) _starting = null;
     }
   }
 

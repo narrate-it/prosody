@@ -13,8 +13,12 @@ import 'package:prosody/playback/local_progress.dart';
 class _Audio extends Fake implements audio.AudioPlayer {
   Duration positionValue = Duration.zero;
   @override
-  Future<Duration?> setFilePath(String path,
-      {Duration? initialPosition, bool preload = true, dynamic tag}) async {
+  Future<Duration?> setFilePath(
+    String path, {
+    Duration? initialPosition,
+    bool preload = true,
+    dynamic tag,
+  }) async {
     return const Duration(seconds: 8);
   }
 
@@ -46,7 +50,7 @@ class _Audio extends Fake implements audio.AudioPlayer {
 
 Briefing _briefing() => Briefing(
   id: 'resource-1',
-  renditionId: 'sha',
+  renditionId: 'a' * 64,
   title: 'Brief',
   agent: 'Prosody',
   status: 'ready',
@@ -73,11 +77,16 @@ void main() {
         .setMockMethodCallHandler(channel, (call) async => null);
     root = await Directory.systemTemp.createTemp('prosody-progress-test');
     journal = BriefingsJournal(root);
-    await journal.add('w', 'p', BriefingEntry(
-      resourceId: 'resource-1',
-      title: 'Brief',
-      submittedAt: DateTime.utc(2026, 12, 18),
-    ));
+    await journal.add(
+      'w',
+      'p',
+      BriefingEntry(
+        resourceId: 'resource-1',
+        audioSha256: 'a' * 64,
+        title: 'Brief',
+        submittedAt: DateTime.utc(2026, 12, 18),
+      ),
+    );
   });
   tearDown(() async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -88,7 +97,9 @@ void main() {
   test('close flushes the current listening position to the journal', () async {
     final player = _Audio()..positionValue = const Duration(seconds: 3);
     final handler = ProsodyPlayback(audioPlayer: player);
-    await handler.replaceFeed([_briefing()]).timeout(const Duration(seconds: 3));
+    await handler
+        .replaceFeed([_briefing()])
+        .timeout(const Duration(seconds: 3));
     final recorder = LocalProgressRecorder(journal, 'w', 'p', handler);
     await recorder.close();
     final entry = (await journal.load('w', 'p')).single;
@@ -99,7 +110,9 @@ void main() {
   test('completion records the finished position', () async {
     final player = _Audio()..positionValue = const Duration(seconds: 8);
     final handler = ProsodyPlayback(audioPlayer: player);
-    await handler.replaceFeed([_briefing()]).timeout(const Duration(seconds: 3));
+    await handler
+        .replaceFeed([_briefing()])
+        .timeout(const Duration(seconds: 3));
     final recorder = LocalProgressRecorder(journal, 'w', 'p', handler);
     // Drive the completion signal the handler emits at end of media.
     handler.completed.value++;

@@ -47,6 +47,33 @@ void main() {
     expect(await journal.load(workspace, person), isEmpty);
   });
 
+  test('late metadata and progress cannot replace a new rendition', () async {
+    final old = entry('a')
+        .copyWith(audioSha256: 'a' * 64, audioPublishedAt: DateTime.utc(2026));
+    await journal.syncInbox(workspace, person, [old]);
+    await journal.syncInbox(workspace, person, [
+      old.copyWith(audioSha256: 'b' * 64),
+    ]);
+    await journal.updatePublished(
+      workspace,
+      person,
+      old.copyWith(audioDurationMs: 9000),
+    );
+    await journal.saveProgress(
+      workspace,
+      person,
+      'a',
+      renditionId: old.audioSha256,
+      positionMs: 9000,
+      completed: true,
+    );
+    final saved = (await journal.load(workspace, person)).single;
+    expect(saved.audioSha256, 'b' * 64);
+    expect(saved.audioDurationMs, isNull);
+    expect(saved.positionMs, 0);
+    expect(saved.completed, isFalse);
+  });
+
   test('a missing journal is empty, never fabricated', () async {
     expect(await journal.load(workspace, person), isEmpty);
   });
@@ -73,11 +100,16 @@ void main() {
   });
 
   test('updatePublished preserves persisted listening progress', () async {
-    await journal.add(workspace, person, entry('a'));
+    await journal.add(
+      workspace,
+      person,
+      entry('a').copyWith(audioSha256: 'd' * 64),
+    );
     await journal.saveProgress(
       workspace,
       person,
       'a',
+      renditionId: 'd' * 64,
       positionMs: 4200,
       completed: false,
     );
@@ -101,6 +133,7 @@ void main() {
       workspace,
       person,
       'a',
+      renditionId: null,
       positionMs: 4200,
       completed: false,
     );

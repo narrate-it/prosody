@@ -24,6 +24,7 @@ abstract interface class BriefingsStore {
     String workspace,
     String person,
     String resourceId, {
+    required String? renditionId,
     required int positionMs,
     required bool completed,
   });
@@ -187,6 +188,7 @@ class BriefingsJournal implements BriefingsStore {
       final index = entries.indexWhere((e) => e.resourceId == entry.resourceId);
       if (index < 0) return;
       final existing = entries[index];
+      if (existing.audioSha256 != entry.audioSha256) return;
       final merged = existing.copyWith(
         title: entry.title,
         scriptPublishedAt: entry.scriptPublishedAt,
@@ -215,6 +217,7 @@ class BriefingsJournal implements BriefingsStore {
     String workspace,
     String person,
     String resourceId, {
+    required String? renditionId,
     required int positionMs,
     required bool completed,
   }) {
@@ -222,6 +225,7 @@ class BriefingsJournal implements BriefingsStore {
       final entries = await load(workspace, person);
       final index = entries.indexWhere((e) => e.resourceId == resourceId);
       if (index < 0) return;
+      if (entries[index].audioSha256 != renditionId) return;
       entries[index] = entries[index].copyWith(
         positionMs: positionMs < 0 ? 0 : positionMs,
         completed: completed,
@@ -242,22 +246,24 @@ class BriefingsJournal implements BriefingsStore {
   @override
   Future<File> writeAudio(String sha256, List<int> bytes) async {
     final file = audioFile(sha256);
-    await _audioDir.create(recursive: true);
-    if (await file.exists() && await file.length() == bytes.length) {
-      return file;
-    }
-    final temp = File('${file.path}.tmp');
-    await temp.writeAsBytes(bytes, flush: true);
-    await temp.rename(file.path);
+    await _serialized('audio-cache', () async {
+      await _audioDir.create(recursive: true);
+      if (await file.exists() && await file.length() == bytes.length) {
+        return;
+      }
+      final temp = File('${file.path}.tmp');
+      await temp.writeAsBytes(bytes, flush: true);
+      await temp.rename(file.path);
+    });
     return file;
   }
 
   /// Deletes all cached private audio (sign-out / access end). The journal of
   /// resource ids remains; audio is re-fetched with a fresh session credential.
   @override
-  Future<void> clearAudio() async {
+  Future<void> clearAudio() => _serialized('audio-cache', () async {
     if (await _audioDir.exists()) {
       await _audioDir.delete(recursive: true);
     }
-  }
+  });
 }
