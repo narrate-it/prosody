@@ -109,7 +109,10 @@ class _BriefingsSignInState extends State<BriefingsSignIn> {
             if (!_sent)
               const ClipRRect(
                 borderRadius: BorderRadius.all(Radius.circular(24)),
-                child: SizedBox(height: 128, child: SceneArt(scene: Scene.dawn)),
+                child: SizedBox(
+                  height: 128,
+                  child: SceneArt(scene: Scene.dawn),
+                ),
               ),
             const SizedBox(height: 28),
             Text(

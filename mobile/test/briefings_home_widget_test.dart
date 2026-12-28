@@ -253,7 +253,9 @@ void main() {
     }
   }
 
-  testWidgets('feed swipes between briefs and opens Muse setup', (tester) async {
+  testWidgets('feed swipes between briefs and opens Muse setup', (
+    tester,
+  ) async {
     final client = router((request) async {
       expect(request.url.path, '/briefings/inbox');
       final body = jsonDecode(inbox('a' * 64).body) as Map<String, dynamic>;

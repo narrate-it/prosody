@@ -2,11 +2,21 @@
 enum Scene { dawn, computing, city, weather, travel, space }
 
 final _topics = <Scene, RegExp>{
-  Scene.computing: RegExp(r'\b(ai|software|tech|technology|chip|chips|model|robot|code|app|computing)\b'),
-  Scene.weather: RegExp(r'\b(rain|wind|climate|storm|energy|weather|temperature|forecast|sunny)\b'),
-  Scene.travel: RegExp(r'\b(train|traffic|travel|flight|airport|trip|commute|transit|drive)\b'),
-  Scene.space: RegExp(r'\b(space|planet|night|moon|orbit|evening|science|stars)\b'),
-  Scene.city: RegExp(r'\b(business|market|markets|city|office|meeting|stocks|finance|work|economy)\b'),
+  Scene.computing: RegExp(
+    r'\b(ai|software|tech|technology|chip|chips|model|robot|code|app|computing)\b',
+  ),
+  Scene.weather: RegExp(
+    r'\b(rain|wind|climate|storm|energy|weather|temperature|forecast|sunny)\b',
+  ),
+  Scene.travel: RegExp(
+    r'\b(train|traffic|travel|flight|airport|trip|commute|transit|drive)\b',
+  ),
+  Scene.space: RegExp(
+    r'\b(space|planet|night|moon|orbit|evening|science|stars)\b',
+  ),
+  Scene.city: RegExp(
+    r'\b(business|market|markets|city|office|meeting|stocks|finance|work|economy)\b',
+  ),
   Scene.dawn: RegExp(r'\b(morning|sunrise|dawn|today|mountain)\b'),
 };
 
@@ -28,12 +38,16 @@ class SceneTimeline {
 
   factory SceneTimeline(String title, String script, Duration duration) {
     final words = script.trim().split(RegExp(r'\s+'));
-    final count = (duration.inMilliseconds / 9000).ceil().clamp(1, words.length);
+    final count = (duration.inMilliseconds / 9000).ceil().clamp(
+      1,
+      words.length,
+    );
     final cover = sceneFor(title, Scene.dawn);
     final scenes = <Scene>[];
     for (var i = 0; i < count; i++) {
-      final text = words.sublist(i * words.length ~/ count,
-          (i + 1) * words.length ~/ count).join(' ');
+      final text = words
+          .sublist(i * words.length ~/ count, (i + 1) * words.length ~/ count)
+          .join(' ');
       final fallback = Scene.values[(cover.index + i) % Scene.values.length];
       scenes.add(sceneFor(text, fallback));
     }

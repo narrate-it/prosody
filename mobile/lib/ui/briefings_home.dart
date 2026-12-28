@@ -49,13 +49,18 @@ class _BriefingsHomeState extends State<BriefingsHome> {
   Future<void> _loadTimeline(BriefingEntry entry, int revision) async {
     try {
       final script = await widget.api.publishedScript(entry.resourceId);
-      if (!_current(entry, revision) || script == null ||
-          script.resourceId != entry.resourceId) return;
+      if (!_current(entry, revision) ||
+          script == null ||
+          script.resourceId != entry.resourceId) {
+        return;
+      }
       final audio = _playable[entry.resourceId];
       if (audio == null || audio.renditionId != entry.audioSha256) return;
       setState(() {
         _timelines[entry.resourceId] = SceneTimeline(
-          entry.title, script.script, audio.duration,
+          entry.title,
+          script.script,
+          audio.duration,
         );
       });
     } catch (_) {
@@ -80,7 +85,12 @@ class _BriefingsHomeState extends State<BriefingsHome> {
   }
 
   Future<void> _changePage(int index) async {
-    if (_index == index || _refreshing || _signingOut || index >= _entries.length) return;
+    if (_index == index ||
+        _refreshing ||
+        _signingOut ||
+        index >= _entries.length) {
+      return;
+    }
     final entry = _entries[index];
     final resume = widget.playback.isPlaying || _starting != null;
     final revision = ++_revision;
@@ -97,49 +107,83 @@ class _BriefingsHomeState extends State<BriefingsHome> {
 
   Widget _feed() => Scaffold(
     backgroundColor: const Color(0xFF060913),
-    body: Stack(children: [
-      PageView.builder(
-        controller: _pages,
-        scrollDirection: Axis.vertical,
-        physics: _refreshing ? const NeverScrollableScrollPhysics() : null,
-        itemCount: _entries.length,
-        onPageChanged: (index) => unawaited(_changePage(index)),
-        itemBuilder: (context, index) {
-          final entry = _entries[index];
-          return BriefingScene(
-            key: ValueKey(entry.resourceId),
-            entry: entry,
-            playback: widget.playback,
-            timeline: _timelines[entry.resourceId],
-            status: _statusLabel(entry),
-            busy: _starting != null && _index == index,
-            onTap: () => unawaited(_toggle(entry)),
-            onRead: () => unawaited(_readScript(entry)),
-          );
-        },
-      ),
-      SafeArea(child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          IconTheme(data: const IconThemeData(color: Colors.white),
-            child: Row(children: [
-              const Expanded(child: Text('Prosody', style: TextStyle(
-                color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800))),
-              IconButton(tooltip: 'Library', icon: const Icon(Icons.library_music_outlined),
-                onPressed: () => setState(() => _library = true)),
-              IconButton(tooltip: 'Connect Muse', icon: const Icon(Icons.add_link),
-                onPressed: () => unawaited(showMuseSetup(context))),
-              IconButton(tooltip: 'Refresh', icon: const Icon(Icons.refresh_rounded),
-                onPressed: _refreshing ? null : () => unawaited(_refresh())),
-              IconButton(tooltip: 'Sign out', icon: const Icon(Icons.logout_rounded),
-                onPressed: _signingOut ? null : () => unawaited(_signOut())),
-            ]),
+    body: Stack(
+      children: [
+        PageView.builder(
+          controller: _pages,
+          scrollDirection: Axis.vertical,
+          physics: _refreshing ? const NeverScrollableScrollPhysics() : null,
+          itemCount: _entries.length,
+          onPageChanged: (index) => unawaited(_changePage(index)),
+          itemBuilder: (context, index) {
+            final entry = _entries[index];
+            return BriefingScene(
+              key: ValueKey(entry.resourceId),
+              entry: entry,
+              playback: widget.playback,
+              timeline: _timelines[entry.resourceId],
+              status: _statusLabel(entry),
+              busy: _starting != null && _index == index,
+              onTap: () => unawaited(_toggle(entry)),
+              onRead: () => unawaited(_readScript(entry)),
+            );
+          },
+        ),
+        SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconTheme(
+                  data: const IconThemeData(color: Colors.white),
+                  child: Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Prosody',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Library',
+                        icon: const Icon(Icons.library_music_outlined),
+                        onPressed: () => setState(() => _library = true),
+                      ),
+                      IconButton(
+                        tooltip: 'Connect Muse',
+                        icon: const Icon(Icons.add_link),
+                        onPressed: () => unawaited(showMuseSetup(context)),
+                      ),
+                      IconButton(
+                        tooltip: 'Refresh',
+                        icon: const Icon(Icons.refresh_rounded),
+                        onPressed: _refreshing
+                            ? null
+                            : () => unawaited(_refresh()),
+                      ),
+                      IconButton(
+                        tooltip: 'Sign out',
+                        icon: const Icon(Icons.logout_rounded),
+                        onPressed: _signingOut
+                            ? null
+                            : () => unawaited(_signOut()),
+                      ),
+                    ],
+                  ),
+                ),
+                if (_refreshing) const LinearProgressIndicator(),
+                if (_error != null) _errorBanner(),
+              ],
+            ),
           ),
-          if (_refreshing) const LinearProgressIndicator(),
-          if (_error != null) _errorBanner(),
-        ]),
-      )),
-    ]),
+        ),
+      ],
+    ),
   );
 
   BriefingsContext? _context;
@@ -220,13 +264,18 @@ class _BriefingsHomeState extends State<BriefingsHome> {
       final unchanged = {
         for (final entry in updated)
           if (prior[entry.resourceId]?.audioSha256 == entry.audioSha256 &&
-              prior[entry.resourceId]?.scriptPublishedAt == entry.scriptPublishedAt)
+              prior[entry.resourceId]?.scriptPublishedAt ==
+                  entry.scriptPublishedAt)
             entry.resourceId,
       };
       _timelines.removeWhere((id, _) => !unchanged.contains(id));
       final current = widget.playback.current;
-      if (current != null && !updated.any((e) => e.resourceId == current.id &&
-          e.audioSha256 == current.renditionId)) {
+      if (current != null &&
+          !updated.any(
+            (e) =>
+                e.resourceId == current.id &&
+                e.audioSha256 == current.renditionId,
+          )) {
         await widget.playback.stop();
         if (!mounted || revision != _revision) return;
       }
@@ -572,67 +621,77 @@ class _BriefingsHomeState extends State<BriefingsHome> {
   }
 
   @override
-  Widget build(BuildContext context) => !_library && _entries.isNotEmpty &&
-      !(kDebugMode && widget.developerCompose) ? _feed() : Scaffold(
-    appBar: AppBar(
-      leading: _library ? BackButton(onPressed: () {
-        final playing = widget.playback.current;
-        final selected = _entries.indexWhere((e) => e.resourceId == playing?.id);
-        _index = selected < 0 ? 0 : selected;
-        setState(() => _library = false);
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _pages.hasClients && _index != 0) {
-            _pages.jumpToPage(_index);
-          }
-        });
-      }) : null,
-      title: const Text('Your briefings'),
-      actions: [
-        IconButton(
-          tooltip: 'Refresh',
-          onPressed: _refreshing ? null : () => unawaited(_refresh()),
-          icon: _refreshing
-              ? const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const Icon(Icons.refresh_rounded),
-        ),
-        IconButton(
-          tooltip: 'Sign out',
-          onPressed: _signingOut ? null : () => unawaited(_signOut()),
-          icon: const Icon(Icons.logout_rounded),
-        ),
-      ],
-    ),
-    floatingActionButton: kDebugMode && widget.developerCompose
-        ? FloatingActionButton.extended(
-            onPressed: _signingOut ? null : () => unawaited(_compose()),
-            icon: const Icon(Icons.edit_note),
-            label: const Text('New briefing'),
-          )
-        : null,
-    body: _loading
-        ? const Center(child: CircularProgressIndicator())
-        : _entries.isEmpty
-        ? _empty()
-        : RefreshIndicator(
-            onRefresh: _refresh,
-            child: ListView.separated(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 96),
-              itemCount: _entries.length + (_error != null ? 1 : 0),
-              separatorBuilder: (_, __) => const SizedBox(height: 12),
-              itemBuilder: (context, index) {
-                if (_error != null && index == 0) {
-                  return _errorBanner();
-                }
-                final entry = _entries[index - (_error != null ? 1 : 0)];
-                return _card(entry);
-              },
-            ),
+  Widget build(BuildContext context) =>
+      !_library &&
+          _entries.isNotEmpty &&
+          !(kDebugMode && widget.developerCompose)
+      ? _feed()
+      : Scaffold(
+          appBar: AppBar(
+            leading: _library
+                ? BackButton(
+                    onPressed: () {
+                      final playing = widget.playback.current;
+                      final selected = _entries.indexWhere(
+                        (e) => e.resourceId == playing?.id,
+                      );
+                      _index = selected < 0 ? 0 : selected;
+                      setState(() => _library = false);
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (mounted && _pages.hasClients && _index != 0) {
+                          _pages.jumpToPage(_index);
+                        }
+                      });
+                    },
+                  )
+                : null,
+            title: const Text('Your briefings'),
+            actions: [
+              IconButton(
+                tooltip: 'Refresh',
+                onPressed: _refreshing ? null : () => unawaited(_refresh()),
+                icon: _refreshing
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh_rounded),
+              ),
+              IconButton(
+                tooltip: 'Sign out',
+                onPressed: _signingOut ? null : () => unawaited(_signOut()),
+                icon: const Icon(Icons.logout_rounded),
+              ),
+            ],
           ),
-  );
+          floatingActionButton: kDebugMode && widget.developerCompose
+              ? FloatingActionButton.extended(
+                  onPressed: _signingOut ? null : () => unawaited(_compose()),
+                  icon: const Icon(Icons.edit_note),
+                  label: const Text('New briefing'),
+                )
+              : null,
+          body: _loading
+              ? const Center(child: CircularProgressIndicator())
+              : _entries.isEmpty
+              ? _empty()
+              : RefreshIndicator(
+                  onRefresh: _refresh,
+                  child: ListView.separated(
+                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 96),
+                    itemCount: _entries.length + (_error != null ? 1 : 0),
+                    separatorBuilder: (_, __) => const SizedBox(height: 12),
+                    itemBuilder: (context, index) {
+                      if (_error != null && index == 0) {
+                        return _errorBanner();
+                      }
+                      final entry = _entries[index - (_error != null ? 1 : 0)];
+                      return _card(entry);
+                    },
+                  ),
+                ),
+        );
 
   Widget _errorBanner() => Container(
     padding: const EdgeInsets.all(16),
