@@ -94,6 +94,19 @@ void main() {
     if (await root.exists()) await root.delete(recursive: true);
   });
 
+  test('a swipe before the first sample preserves the live position', () async {
+    final player = _Audio();
+    final handler = ProsodyPlayback(audioPlayer: player);
+    final recorder = LocalProgressRecorder(journal, 'w', 'p', handler);
+    await handler.replaceFeed([_briefing()]);
+    player.positionValue = const Duration(milliseconds: 4250);
+    await recorder.checkpoint();
+    await handler.stop();
+    await recorder.close();
+    expect((await journal.load('w', 'p')).single.positionMs, 4250);
+    await handler.dispose();
+  });
+
   test('close flushes the current listening position to the journal', () async {
     final player = _Audio()..positionValue = const Duration(seconds: 3);
     final handler = ProsodyPlayback(audioPlayer: player);

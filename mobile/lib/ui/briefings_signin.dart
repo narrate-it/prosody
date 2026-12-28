@@ -5,7 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 
 import '../data/briefings_session.dart';
-import 'theme.dart';
+import 'scene_art.dart';
+import 'scene_timeline.dart';
 
 class BriefingsSignIn extends StatefulWidget {
   final BriefingsSession session;
@@ -105,11 +106,14 @@ class _BriefingsSignInState extends State<BriefingsSignIn> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const SizedBox(height: 24),
-            const Align(
-              alignment: Alignment.centerLeft,
-              child: ProsodyMark(size: 72),
-            ),
+            if (!_sent)
+              const ClipRRect(
+                borderRadius: BorderRadius.all(Radius.circular(24)),
+                child: SizedBox(
+                  height: 128,
+                  child: SceneArt(scene: Scene.dawn),
+                ),
+              ),
             const SizedBox(height: 28),
             Text(
               _sent ? 'Check your email' : 'Welcome to Prosody',
@@ -119,11 +123,19 @@ class _BriefingsSignInState extends State<BriefingsSignIn> {
             Text(
               _sent
                   ? 'Enter the six-digit code sent to ${_email.text.trim()}.'
-                  : 'We’ll email you a six-digit code to sign in. New here? Enter the code to create your account.',
+                  : 'Use a passkey or enter your email to sign in or create your account.',
               style: const TextStyle(fontSize: 16, height: 1.5),
             ),
             const SizedBox(height: 28),
             if (!_sent) ...[
+              FilledButton.icon(
+                onPressed: _busy
+                    ? null
+                    : () => _run(widget.session.signInWithPasskey),
+                icon: const Icon(Icons.fingerprint),
+                label: const Text('Sign in with a passkey'),
+              ),
+              const SizedBox(height: 20),
               TextField(
                 controller: _email,
                 enabled: !_busy,
@@ -137,16 +149,9 @@ class _BriefingsSignInState extends State<BriefingsSignIn> {
                 ),
               ),
               const SizedBox(height: 16),
-              FilledButton(
+              OutlinedButton(
                 onPressed: _busy ? null : _request,
                 child: const Text('Continue'),
-              ),
-              TextButton.icon(
-                onPressed: _busy
-                    ? null
-                    : () => _run(widget.session.signInWithPasskey),
-                icon: const Icon(Icons.key),
-                label: const Text('Sign in with a passkey'),
               ),
             ] else ...[
               TextField(

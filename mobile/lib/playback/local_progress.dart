@@ -15,7 +15,7 @@ class LocalProgressRecorder {
   Timer? _timer;
   bool _closed = false, _writing = false, _completedCurrent = false;
   (String, String)? _lastItem;
-  int _lastPosition = 0;
+  int? _lastPosition;
   Future<void>? _pending;
 
   LocalProgressRecorder(
@@ -39,13 +39,26 @@ class LocalProgressRecorder {
     final previousPosition = _lastPosition;
     final previousCompleted = _completedCurrent;
     _lastItem = _current;
-    _lastPosition = 0;
+    _lastPosition = null;
     _completedCurrent = false;
-    if (previous != null && previous != _lastItem) {
+    if (previous != null && previousPosition != null && previous != _lastItem) {
       unawaited(
         _write(previous, previousPosition, completed: previousCompleted),
       );
     }
+  }
+
+  /// Capture before the decoder clears its position. Never persist a
+  /// placeholder zero while a resumed track is still being prepared.
+  Future<void> checkpoint() async {
+    final item = _current;
+    if (_closed || item == null) return;
+    final position = handler.position.inMilliseconds;
+    if (position <= 0 || _completedCurrent) return;
+    _lastPosition = position;
+    await _pending;
+    if (_closed || _current != item || _completedCurrent) return;
+    await _write(item, position);
   }
 
   void _sample() {
@@ -53,7 +66,7 @@ class LocalProgressRecorder {
     final item = _current;
     if (item == null) return;
     _lastPosition = handler.position.inMilliseconds;
-    unawaited(_write(item, _lastPosition, completed: _completedCurrent));
+    unawaited(_write(item, _lastPosition!, completed: _completedCurrent));
   }
 
   void _completed() {
@@ -61,7 +74,7 @@ class LocalProgressRecorder {
     if (item == null) return;
     _completedCurrent = true;
     _lastPosition = handler.duration.inMilliseconds;
-    unawaited(_write(item, _lastPosition, completed: true));
+    unawaited(_write(item, _lastPosition!, completed: true));
   }
 
   Future<void> _write(

@@ -253,6 +253,42 @@ void main() {
     }
   }
 
+  testWidgets('feed swipes between briefs and opens Muse setup', (
+    tester,
+  ) async {
+    final client = router((request) async {
+      expect(request.url.path, '/briefings/inbox');
+      final body = jsonDecode(inbox('a' * 64).body) as Map<String, dynamic>;
+      final items = body['items'] as List;
+      items.add({
+        ...(items.first as Map<String, dynamic>),
+        'resource_id': '01a28703-8817-72cb-b13e-50edfba285cb',
+        'title': 'Evening brief',
+        'published_at': '2026-12-17T02:00:00Z',
+        'audio_published_at': '2026-12-17T02:01:00Z',
+        'audio_sha256': 'b' * 64,
+      });
+      return http.Response(jsonEncode(body), 200);
+    });
+    final session = await signedIn(client);
+    final api = BriefingsApi(origin, session, client: client);
+    final playback = ProsodyPlayback(audioPlayer: _Audio());
+    await tester.pumpWidget(app(api, session, playback));
+    await settle(tester);
+    expect(find.text('Morning brief'), findsOneWidget);
+    await tester.drag(find.byType(PageView), const Offset(0, -450));
+    await settle(tester);
+    expect(find.text('Evening brief'), findsOneWidget);
+    expect(playback.current, isNull);
+    await tester.tap(find.byTooltip('Connect Muse'));
+    await settle(tester);
+    expect(find.text('Copy setup message'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await playback.dispose();
+    api.close();
+    session.close();
+  });
+
   for (final action in ['Refresh', 'Sign out']) {
     testWidgets('delayed audio cannot play or cache after $action', (
       tester,
