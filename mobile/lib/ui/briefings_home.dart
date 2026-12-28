@@ -12,8 +12,11 @@ import '../data/briefings_session.dart';
 import '../data/models.dart';
 import '../playback/handler.dart';
 import '../playback/local_progress.dart';
+import 'briefing_scene.dart';
 import 'briefings_compose.dart';
 import 'briefings_player.dart';
+import 'muse_setup.dart';
+import 'scene_timeline.dart';
 import 'theme.dart';
 
 /// Personal inbox. Only the server determines which briefings are visible.
@@ -38,6 +41,107 @@ class BriefingsHome extends StatefulWidget {
 }
 
 class _BriefingsHomeState extends State<BriefingsHome> {
+  bool _library = false;
+  final _pages = PageController(keepPage: false);
+  final _timelines = <String, SceneTimeline>{};
+  int _index = 0;
+
+  Future<void> _loadTimeline(BriefingEntry entry, int revision) async {
+    try {
+      final script = await widget.api.publishedScript(entry.resourceId);
+      if (!_current(entry, revision) || script == null ||
+          script.resourceId != entry.resourceId) return;
+      final audio = _playable[entry.resourceId];
+      if (audio == null || audio.renditionId != entry.audioSha256) return;
+      setState(() {
+        _timelines[entry.resourceId] = SceneTimeline(
+          entry.title, script.script, audio.duration,
+        );
+      });
+    } catch (_) {
+      // Playback remains available with the cover if the script is offline.
+    }
+  }
+
+  Future<void> _toggle(BriefingEntry entry) async {
+    if (_starting != null || _refreshing || _signingOut) return;
+    if (!entry.playable) return _readScript(entry);
+    final handler = widget.playback;
+    if (handler.current?.id == entry.resourceId &&
+        handler.current?.renditionId == entry.audioSha256) {
+      if (handler.isPlaying) {
+        await handler.pause();
+      } else {
+        await handler.play();
+      }
+      return;
+    }
+    await _play(entry, inline: true);
+  }
+
+  Future<void> _changePage(int index) async {
+    if (_index == index || _refreshing || _signingOut || index >= _entries.length) return;
+    final entry = _entries[index];
+    final resume = widget.playback.isPlaying || _starting != null;
+    final revision = ++_revision;
+    setState(() {
+      _index = index;
+      _starting = null;
+      _error = null;
+    });
+    await widget.playback.stop();
+    if (_current(entry, revision) && resume && entry.playable) {
+      await _play(entry, inline: true);
+    }
+  }
+
+  Widget _feed() => Scaffold(
+    backgroundColor: const Color(0xFF060913),
+    body: Stack(children: [
+      PageView.builder(
+        controller: _pages,
+        scrollDirection: Axis.vertical,
+        physics: _refreshing ? const NeverScrollableScrollPhysics() : null,
+        itemCount: _entries.length,
+        onPageChanged: (index) => unawaited(_changePage(index)),
+        itemBuilder: (context, index) {
+          final entry = _entries[index];
+          return BriefingScene(
+            key: ValueKey(entry.resourceId),
+            entry: entry,
+            playback: widget.playback,
+            timeline: _timelines[entry.resourceId],
+            status: _statusLabel(entry),
+            busy: _starting != null && _index == index,
+            onTap: () => unawaited(_toggle(entry)),
+            onRead: () => unawaited(_readScript(entry)),
+          );
+        },
+      ),
+      SafeArea(child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          IconTheme(data: const IconThemeData(color: Colors.white),
+            child: Row(children: [
+              const Expanded(child: Text('Prosody', style: TextStyle(
+                color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800))),
+              IconButton(tooltip: 'Library', icon: const Icon(Icons.library_music_outlined),
+                onPressed: () => setState(() => _library = true)),
+              IconButton(tooltip: 'Connect Muse', icon: const Icon(Icons.add_link),
+                onPressed: () => unawaited(showMuseSetup(context))),
+              IconButton(tooltip: 'Refresh', icon: const Icon(Icons.refresh_rounded),
+                onPressed: _refreshing ? null : () => unawaited(_refresh())),
+              IconButton(tooltip: 'Sign out', icon: const Icon(Icons.logout_rounded),
+                onPressed: _signingOut ? null : () => unawaited(_signOut())),
+            ]),
+          ),
+          if (_refreshing) const LinearProgressIndicator(),
+          if (_error != null) _errorBanner(),
+        ]),
+      )),
+    ]),
+  );
+
   BriefingsContext? _context;
   List<BriefingEntry> _entries = [];
   final Map<String, Briefing> _playable = {};
@@ -112,6 +216,20 @@ class _BriefingsHomeState extends State<BriefingsHome> {
       );
       if (!mounted || revision != _revision) return;
       _playable.clear();
+      final prior = {for (final entry in _entries) entry.resourceId: entry};
+      final unchanged = {
+        for (final entry in updated)
+          if (prior[entry.resourceId]?.audioSha256 == entry.audioSha256 &&
+              prior[entry.resourceId]?.scriptPublishedAt == entry.scriptPublishedAt)
+            entry.resourceId,
+      };
+      _timelines.removeWhere((id, _) => !unchanged.contains(id));
+      final current = widget.playback.current;
+      if (current != null && !updated.any((e) => e.resourceId == current.id &&
+          e.audioSha256 == current.renditionId)) {
+        await widget.playback.stop();
+        if (!mounted || revision != _revision) return;
+      }
       setState(() {
         _entries = updated;
         _error = null;
@@ -119,6 +237,11 @@ class _BriefingsHomeState extends State<BriefingsHome> {
         _loading = false;
       });
       _rebuildCachedPlayable();
+      if (_pages.hasClients && updated.isNotEmpty) {
+        final active = updated.indexWhere((e) => e.resourceId == current?.id);
+        _index = active < 0 ? 0 : active;
+        _pages.jumpToPage(_index);
+      }
     } on BriefingsApiFailure catch (failure) {
       if (mounted && revision == _revision) {
         setState(() {
@@ -126,11 +249,13 @@ class _BriefingsHomeState extends State<BriefingsHome> {
           _refreshing = false;
           _denied = failure.status == 401 || failure.status == 403;
           if (_denied) {
+            _timelines.clear();
             _entries = [];
             _playable.clear();
           }
           _error = failure.message;
         });
+        if (_denied) await widget.playback.stop();
       }
     } catch (_) {
       if (mounted && revision == _revision) {
@@ -260,7 +385,7 @@ class _BriefingsHomeState extends State<BriefingsHome> {
     }
   }
 
-  Future<void> _play(BriefingEntry entry) async {
+  Future<void> _play(BriefingEntry entry, {bool inline = false}) async {
     if (_starting != null || _refreshing || _signingOut) return;
     final revision = _revision;
     _starting = revision;
@@ -275,10 +400,12 @@ class _BriefingsHomeState extends State<BriefingsHome> {
       // Build a coherent queue from the tapped item plus any already-cached
       // playable briefings, newest first.
       final queue = <Briefing>[target];
-      for (final other in _entries) {
-        if (other.resourceId == entry.resourceId) continue;
-        final cached = _playable[other.resourceId];
-        if (cached != null) queue.add(cached);
+      if (!inline) {
+        for (final other in _entries) {
+          if (other.resourceId == entry.resourceId) continue;
+          final cached = _playable[other.resourceId];
+          if (cached != null) queue.add(cached);
+        }
       }
       // Resume from the freshest persisted position (the recorder may have
       // written since the in-memory snapshot).
@@ -306,6 +433,10 @@ class _BriefingsHomeState extends State<BriefingsHome> {
         initialPosition: completed ? Duration.zero : resume,
       );
       if (!mounted || !_current(entry, revision)) return;
+      if (inline) {
+        unawaited(_loadTimeline(entry, revision));
+        return;
+      }
       _starting = null;
       await Navigator.of(context).push<void>(
         MaterialPageRoute<void>(
@@ -329,7 +460,7 @@ class _BriefingsHomeState extends State<BriefingsHome> {
         setState(() => _error = 'Could not start playback. Please try again.');
       }
     } finally {
-      if (_starting == revision) _starting = null;
+      if (mounted && _starting == revision) setState(() => _starting = null);
     }
   }
 
@@ -427,6 +558,7 @@ class _BriefingsHomeState extends State<BriefingsHome> {
 
   @override
   void dispose() {
+    _pages.dispose();
     unawaited(_progress?.close());
     super.dispose();
   }
@@ -440,8 +572,20 @@ class _BriefingsHomeState extends State<BriefingsHome> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => !_library && _entries.isNotEmpty &&
+      !(kDebugMode && widget.developerCompose) ? _feed() : Scaffold(
     appBar: AppBar(
+      leading: _library ? BackButton(onPressed: () {
+        final playing = widget.playback.current;
+        final selected = _entries.indexWhere((e) => e.resourceId == playing?.id);
+        _index = selected < 0 ? 0 : selected;
+        setState(() => _library = false);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _pages.hasClients && _index != 0) {
+            _pages.jumpToPage(_index);
+          }
+        });
+      }) : null,
       title: const Text('Your briefings'),
       actions: [
         IconButton(
@@ -531,6 +675,12 @@ class _BriefingsHomeState extends State<BriefingsHome> {
           else
             _errorBanner(),
           const SizedBox(height: 24),
+          if (_error == null)
+            FilledButton.icon(
+              onPressed: () => unawaited(showMuseSetup(context)),
+              icon: const Icon(Icons.add_link),
+              label: const Text('Connect Muse'),
+            ),
           OutlinedButton(
             onPressed: () => unawaited(_refresh()),
             child: const Text('Refresh'),
