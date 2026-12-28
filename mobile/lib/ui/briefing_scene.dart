@@ -189,11 +189,14 @@ class BriefingScene extends StatelessWidget {
                           ),
                         ),
                       if (length > 0)
-                        Text(
-                          '${_time(position)}  /  ${_time(length)}',
-                          style: const TextStyle(color: Colors.white70),
-                        ),
-                      const Spacer(),
+                        Expanded(
+                          child: Text(
+                            '${_time(position)}  /  ${_time(length)}',
+                            style: const TextStyle(color: Colors.white70),
+                          ),
+                        )
+                      else
+                        const Spacer(),
                       IconButton(
                         tooltip: 'Read briefing',
                         color: Colors.white,

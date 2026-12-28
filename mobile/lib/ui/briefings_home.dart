@@ -138,6 +138,8 @@ class _BriefingsHomeState extends State<BriefingsHome> {
       _starting = null;
       _error = null;
     });
+    await _progress?.checkpoint();
+    if (!_current(entry, revision)) return;
     await widget.playback.stop();
     if (_current(entry, revision) && resume && entry.playable) {
       await _play(entry, inline: true);
@@ -321,7 +323,17 @@ class _BriefingsHomeState extends State<BriefingsHome> {
         if (!mounted || revision != _revision) return;
       }
       setState(() {
-        _entries = updated;
+        _entries = [
+          for (final item in updated)
+            if (prior[item.resourceId]?.completed == true &&
+                prior[item.resourceId]?.audioSha256 == item.audioSha256)
+              item.copyWith(
+                completed: true,
+                positionMs: prior[item.resourceId]!.positionMs,
+              )
+            else
+              item,
+        ];
         _error = null;
         _denied = false;
         _loading = false;
@@ -359,6 +371,7 @@ class _BriefingsHomeState extends State<BriefingsHome> {
     } finally {
       if (mounted && revision == _revision) {
         setState(() => _refreshing = false);
+        if (_error != null && !_denied) _followPlayback();
       }
     }
   }
