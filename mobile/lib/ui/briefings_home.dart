@@ -46,7 +46,42 @@ class _BriefingsHomeState extends State<BriefingsHome> {
   final _timelines = <String, SceneTimeline>{};
   int _index = 0;
 
+  final _loadingScripts = <(String, int)>{};
+
+  int get _playingIndex {
+    final item = widget.playback.current;
+    return _entries.indexWhere(
+      (e) => e.resourceId == item?.id && e.audioSha256 == item?.renditionId,
+    );
+  }
+
+  void _followPlayback() {
+    if (_library || _signingOut || _refreshing || _starting != null) return;
+    final index = _playingIndex;
+    if (index < 0 || !_pages.hasClients) return;
+    if (index != _index) {
+      _index = index;
+      _pages.jumpToPage(index);
+    }
+    unawaited(_loadTimeline(_entries[index], _revision));
+  }
+
+  void _markCompleted() {
+    final index = _playingIndex;
+    if (index < 0 || _signingOut) return;
+    setState(() {
+      _entries[index] = _entries[index].copyWith(
+        completed: true,
+        positionMs: widget.playback.duration.inMilliseconds,
+      );
+    });
+  }
+
   Future<void> _loadTimeline(BriefingEntry entry, int revision) async {
+    final key = (entry.resourceId, revision);
+    if (_timelines.containsKey(entry.resourceId) || !_loadingScripts.add(key)) {
+      return;
+    }
     try {
       final script = await widget.api.publishedScript(entry.resourceId);
       if (!_current(entry, revision) ||
@@ -65,6 +100,8 @@ class _BriefingsHomeState extends State<BriefingsHome> {
       });
     } catch (_) {
       // Playback remains available with the cover if the script is offline.
+    } finally {
+      _loadingScripts.remove(key);
     }
   }
 
@@ -72,11 +109,13 @@ class _BriefingsHomeState extends State<BriefingsHome> {
     if (_starting != null || _refreshing || _signingOut) return;
     if (!entry.playable) return _readScript(entry);
     final handler = widget.playback;
-    if (handler.current?.id == entry.resourceId &&
+    if (handler.failure.value == null &&
+        handler.current?.id == entry.resourceId &&
         handler.current?.renditionId == entry.audioSha256) {
       if (handler.isPlaying) {
         await handler.pause();
       } else {
+        unawaited(_loadTimeline(entry, _revision));
         await handler.play();
       }
       return;
@@ -199,6 +238,8 @@ class _BriefingsHomeState extends State<BriefingsHome> {
   @override
   void initState() {
     super.initState();
+    widget.playback.location.addListener(_followPlayback);
+    widget.playback.completed.addListener(_markCompleted);
     unawaited(_initialize());
   }
 
@@ -290,6 +331,7 @@ class _BriefingsHomeState extends State<BriefingsHome> {
         final active = updated.indexWhere((e) => e.resourceId == current?.id);
         _index = active < 0 ? 0 : active;
         _pages.jumpToPage(_index);
+        if (active >= 0) unawaited(_loadTimeline(updated[active], revision));
       }
     } on BriefingsApiFailure catch (failure) {
       if (mounted && revision == _revision) {
@@ -607,6 +649,8 @@ class _BriefingsHomeState extends State<BriefingsHome> {
 
   @override
   void dispose() {
+    widget.playback.location.removeListener(_followPlayback);
+    widget.playback.completed.removeListener(_markCompleted);
     _pages.dispose();
     unawaited(_progress?.close());
     super.dispose();
@@ -631,16 +675,10 @@ class _BriefingsHomeState extends State<BriefingsHome> {
             leading: _library
                 ? BackButton(
                     onPressed: () {
-                      final playing = widget.playback.current;
-                      final selected = _entries.indexWhere(
-                        (e) => e.resourceId == playing?.id,
-                      );
-                      _index = selected < 0 ? 0 : selected;
+                      _index = 0;
                       setState(() => _library = false);
                       WidgetsBinding.instance.addPostFrameCallback((_) {
-                        if (mounted && _pages.hasClients && _index != 0) {
-                          _pages.jumpToPage(_index);
-                        }
+                        if (mounted) _followPlayback();
                       });
                     },
                   )

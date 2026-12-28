@@ -86,7 +86,7 @@ class BriefingScene extends StatelessWidget {
                     child: Align(
                       alignment: Alignment.bottomLeft,
                       child: SingleChildScrollView(
-                        physics: const NeverScrollableScrollPhysics(),
+                        primary: false,
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           mainAxisSize: MainAxisSize.min,
@@ -118,8 +118,6 @@ class BriefingScene extends StatelessWidget {
                             const SizedBox(height: 12),
                             Text(
                               entry.title,
-                              maxLines: 3,
-                              overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 34,
@@ -133,8 +131,6 @@ class BriefingScene extends StatelessWidget {
                                 padding: const EdgeInsets.only(top: 14),
                                 child: Text(
                                   phrase,
-                                  maxLines: 3,
-                                  overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
                                     color: Colors.white,
                                     fontSize: 19,
